@@ -4,6 +4,12 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Add `hop scopes` to show the default and the registered and available projects
+  in each scope.
+- Add `hop --set-default-scope <scope>` to choose the default for lists and
+  selectors in the current Hop installation. `--scope` overrides it once.
+- Preserve existing Windows Hop homes when installing release ZIPs.
+
 ## [0.6.1] - 2026-11-26
 
 - Use `~/.hop` for new installations and keep existing Tool Belt installations usable. Custom homes keep their own routing, history, and logs.
