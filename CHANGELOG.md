@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-01
+
 - Add `hop scopes` to show the default and the registered and available projects
   in each scope.
 - Add `hop --set-default-scope <scope>` to choose the default for lists and
