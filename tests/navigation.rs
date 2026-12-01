@@ -455,6 +455,98 @@ fn routing_files_define_scopes_and_share_validation() {
 }
 
 #[test]
+fn default_scope_changes_views_and_keeps_named_lookup_and_routing() {
+    let workspace = Workspace::new();
+    let home = workspace.0.join(".hop");
+    let routing = home.join("routing");
+    fs::create_dir_all(&routing).unwrap();
+    let personal = workspace.0.join("personal");
+    let work = workspace.0.join("work");
+    fs::create_dir_all(personal.join("personal-repo/.git")).unwrap();
+    fs::create_dir_all(work.join("work-repo/.git")).unwrap();
+    for (name, root, items) in [
+        ("personal", &personal, r#"["personal-repo"]"#),
+        ("work", &work, r#"["work-repo", "unavailable"]"#),
+    ] {
+        fs::write(
+            routing.join(format!("{name}.toml")),
+            format!(
+                "version = 5\n[[sections]]\nroot = {}\njump_root = true\nitems = {items}\n",
+                serde_json::to_string(root).unwrap()
+            ),
+        )
+        .unwrap();
+    }
+
+    let run = |args: &[&str]| {
+        let output = workspace.run(args);
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
+    let rows = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows(&["scopes"]),
+        [
+            "SCOPE PROJECTS AVAILABLE DEFAULT",
+            "personal 1 1 *",
+            "work 2 1",
+            "archive 0 0"
+        ]
+    );
+    let work_routes = fs::read(routing.join("work.toml")).unwrap();
+    assert!(run(&["--set-default-scope", "work"]).stdout.is_empty());
+    assert_eq!(
+        fs::read_to_string(home.join("default-scope")).unwrap(),
+        "work\n"
+    );
+    assert_eq!(rows(&["scopes"])[2], "work 2 1 *");
+    assert!(
+        rows(&["list"])
+            .iter()
+            .any(|line| line.contains("Projects (work)"))
+    );
+    assert!(
+        rows(&["list", "--frequent"])
+            .iter()
+            .any(|line| line.contains("Frequent projects (work)"))
+    );
+
+    for (args, path) in [
+        (&["A1"][..], work.join("work-repo")),
+        (
+            &["A1", "--scope", "personal"],
+            personal.join("personal-repo"),
+        ),
+        (&["personal-repo"], personal.join("personal-repo")),
+    ] {
+        assert_eq!(
+            String::from_utf8(run(args).stdout).unwrap().trim(),
+            path.to_str().unwrap()
+        );
+    }
+    for invalid in [
+        &["--set-default-scope", "other"][..],
+        &["--set-default-scope", "personal", "--scope", "work"],
+        &["scopes", "--frequent"],
+    ] {
+        assert!(!workspace.run(invalid).status.success());
+    }
+    assert_eq!(rows(&["scopes"])[2], "work 2 1 *");
+    assert_eq!(fs::read(routing.join("work.toml")).unwrap(), work_routes);
+    assert!(!home.join("config.toml").exists());
+    run(&["--set-default-scope", "personal"]);
+    assert_eq!(rows(&["scopes"])[1], "personal 1 1 *");
+}
+
+#[test]
 fn archive_scope_is_optional_and_counts_follow_a_moved_destination() {
     let workspace = Workspace::new();
     let routing = workspace.0.join(".hop/routing");

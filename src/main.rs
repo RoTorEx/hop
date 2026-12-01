@@ -15,9 +15,10 @@ use hop::{
     Scope, Sector, active_project_paths, cli_home_path, config_path, configured_destinations,
     configured_project_paths, configured_sectors, destination_for_name, destination_names,
     discover_projects, discover_projects_with_progress, group_projects, history_path,
-    installation_home, load_jump_history, load_project_config, load_routing, merge_project_config,
-    name_jump_history, parse_choice, rank_projects_by_jumps, record_jump, refresh_project_config,
-    routing_path, section_destinations, write_project_config,
+    installation_home, load_default_scope, load_jump_history, load_project_config, load_routing,
+    merge_project_config, name_jump_history, parse_choice, rank_projects_by_jumps, record_jump,
+    refresh_project_config, routing_path, section_destinations, write_default_scope,
+    write_project_config,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -45,22 +46,25 @@ enum Command {
     Update,
     Config,
     Scan,
+    Scopes,
+    SetDefaultScope(Scope),
     RecordJump,
     RecordJumpFailed,
 }
 
 struct NavigationProjects {
     root: PathBuf,
+    scope: Scope,
     names: DestinationNames,
     projects: Vec<PathBuf>,
     sectors: Option<Vec<Sector>>,
-    config_source: Option<PathBuf>,
+    config_source: PathBuf,
 }
 
 #[derive(Debug)]
 struct Options {
     command: Command,
-    scope: Scope,
+    scope: Option<Scope>,
     root: Option<PathBuf>,
     target: Option<String>,
     copy_path: bool,
@@ -96,7 +100,7 @@ fn run_cli(options: Options) -> ExitCode {
     usage::event(
         "command_selected",
         "started",
-        json!({"mode":match options.command {Command::Help=>"help",Command::Version=>"version",Command::ShellInit=>"shell_init",Command::Update=>"update",Command::Config=>"config",Command::Scan=>"scan",Command::RecordJump=>"jump_confirmed",Command::RecordJumpFailed=>"jump_failed",Command::Jump=>"navigate",Command::List=>"list",Command::Stats=>"stats"},"frequent":options.frequent,"copy_path":options.copy_path}),
+        json!({"mode":match options.command {Command::Help=>"help",Command::Version=>"version",Command::ShellInit=>"shell_init",Command::Update=>"update",Command::Config=>"config",Command::Scan=>"scan",Command::RecordJump=>"jump_confirmed",Command::RecordJumpFailed=>"jump_failed",Command::Jump=>"navigate",Command::List=>"list",Command::Stats=>"stats",Command::Scopes=>"scopes",Command::SetDefaultScope(_)=>"set_default_scope"},"frequent":options.frequent,"copy_path":options.copy_path}),
     );
     match options.command {
         Command::RecordJumpFailed => {
@@ -130,6 +134,8 @@ fn run_cli(options: Options) -> ExitCode {
         Command::Update => run_update(options.color),
         Command::Config => run_config(options),
         Command::Scan => run_scan(options),
+        Command::Scopes => report_scopes(options.color),
+        Command::SetDefaultScope(scope) => set_default_scope(scope, options.color),
         Command::RecordJump => run_record_jump(options),
         Command::Jump => run_jump(options),
         Command::List => run_list(options),
@@ -305,6 +311,7 @@ fn run_navigation(options: Options, interactive: bool) -> ExitCode {
     };
     let NavigationProjects {
         root,
+        scope,
         names,
         projects,
         sectors: configured_groups,
@@ -330,18 +337,14 @@ fn run_navigation(options: Options, interactive: bool) -> ExitCode {
     }
 
     if projects.is_empty() && configured_groups.as_ref().is_none_or(Vec::is_empty) {
-        if let Some(config_source) = config_source {
-            return fail(
-                &format!(
-                    "No available {} projects in {}; edit section items.",
-                    options.scope.name(),
-                    config_source.display()
-                ),
-                options.color,
-            );
-        }
-
-        return fail("No git projects found under the scan root.", options.color);
+        return fail(
+            &format!(
+                "No available {} projects in {}; edit section items.",
+                scope.name(),
+                config_source.display()
+            ),
+            options.color,
+        );
     }
 
     if options.frequent {
@@ -366,7 +369,7 @@ fn run_navigation(options: Options, interactive: bool) -> ExitCode {
             return choose_frequent_target(&ranked, &target, options.copy_path, options.color);
         }
 
-        render_frequent(&root, &ranked, options.scope, options.color);
+        render_frequent(&root, &ranked, scope, options.color);
         return if interactive {
             prompt_loop(&options, |input| frequent_path_for_target(&ranked, input))
         } else {
@@ -380,7 +383,7 @@ fn run_navigation(options: Options, interactive: bool) -> ExitCode {
         return choose_target(&sectors, &target, options.copy_path, options.color);
     }
 
-    render(&sectors, options.scope, options.color);
+    render(&sectors, scope, options.color);
     if interactive {
         prompt_loop(&options, |input| {
             let choice = parse_choice(input).map_err(|error| error.message())?;
@@ -738,44 +741,118 @@ fn print_scan_report(config: Option<&ProjectConfig>, roots: &[PathBuf], projects
     );
 }
 
-fn projects_for_jump(scope: Scope) -> Result<NavigationProjects, String> {
+fn projects_for_jump(scope: Option<Scope>) -> Result<NavigationProjects, String> {
     let home = home_dir()?;
-    let (path, config) = load_saved_config(&home)?;
-    if let Some(mut config) = config {
-        // Names cover every scope so a count never depends on the active view.
-        let names = destination_names(&configured_destinations(&config));
-        if config.version == SCOPED_CONFIG_VERSION {
-            config.sections.retain(|section| section.scope == scope);
-        } else if scope != Scope::Personal {
-            return Err(format!(
-                "The {} scope requires a version 5 config at {}.",
-                scope.name(),
-                path.display()
-            ));
-        }
-        let sectors = (config.version >= 4).then(|| configured_sectors(&home, &config));
-        let projects = sectors.as_ref().map_or_else(
-            || active_project_paths(&config),
-            |sectors| {
-                sectors
-                    .iter()
-                    .flat_map(|sector| sector.paths.iter().cloned())
-                    .collect()
-            },
-        );
-        return Ok(NavigationProjects {
-            root: home,
-            names,
-            projects,
-            sectors,
-            config_source: Some(path),
-        });
+    let (path, mut config) = require_saved_config(&home)?;
+    let scope = match scope {
+        Some(explicit) => explicit,
+        None => load_default_scope(&home)?,
+    };
+    validate_view_scope(&path, &config, scope)?;
+    // Names cover every scope so a count never depends on the active view.
+    let names = destination_names(&configured_destinations(&config));
+    if config.version == SCOPED_CONFIG_VERSION {
+        config.sections.retain(|section| section.scope == scope);
     }
+    let sectors = (config.version >= 4).then(|| configured_sectors(&home, &config));
+    let projects = sectors.as_ref().map_or_else(
+        || active_project_paths(&config),
+        |sectors| {
+            sectors
+                .iter()
+                .flat_map(|sector| sector.paths.iter().cloned())
+                .collect()
+        },
+    );
+    Ok(NavigationProjects {
+        root: home,
+        scope,
+        names,
+        projects,
+        sectors,
+        config_source: path,
+    })
+}
 
-    Err(format!(
-        "Project config not found at {}; run `hop config` first.",
-        path.display()
-    ))
+fn require_saved_config(home: &Path) -> Result<(PathBuf, ProjectConfig), String> {
+    let (path, config) = load_saved_config(home)?;
+    match config {
+        Some(config) => Ok((path, config)),
+        None => Err(format!(
+            "Project config not found at {}; run `hop config` first.",
+            path.display()
+        )),
+    }
+}
+
+fn validate_view_scope(path: &Path, config: &ProjectConfig, scope: Scope) -> Result<(), String> {
+    if config.version != SCOPED_CONFIG_VERSION && scope != Scope::Personal {
+        return Err(format!(
+            "The {} scope requires a version 5 config at {}.",
+            scope.name(),
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn set_default_scope(scope: Scope, color: bool) -> ExitCode {
+    let result = (|| {
+        let home = home_dir()?;
+        let (path, config) = require_saved_config(&home)?;
+        validate_view_scope(&path, &config, scope)?;
+        write_default_scope(&home, scope)
+            .map_err(|error| format!("Cannot save default scope: {error}"))
+    })();
+    if let Err(message) = result {
+        return fail(&message, color);
+    }
+    eprintln!("Default scope: {}", scope.name());
+    ExitCode::SUCCESS
+}
+
+fn report_scopes(color: bool) -> ExitCode {
+    let result = (|| {
+        let home = home_dir()?;
+        let (path, config) = require_saved_config(&home)?;
+        let default = load_default_scope(&home)?;
+        validate_view_scope(&path, &config, default)?;
+        Ok::<_, String>((config, default))
+    })();
+    let (config, default) = match result {
+        Ok(result) => result,
+        Err(message) => return fail(&message, color),
+    };
+    eprintln!(
+        "{:<8} {:>8} {:>9}  DEFAULT",
+        "SCOPE", "PROJECTS", "AVAILABLE"
+    );
+    for scope in Scope::ALL {
+        let projects = if config.version == SCOPED_CONFIG_VERSION {
+            config
+                .sections
+                .iter()
+                .filter(|section| section.scope == scope)
+                .flat_map(|section| section.items.iter().map(|item| section.root.join(item)))
+                .collect()
+        } else if scope == Scope::Personal {
+            configured_project_paths(&config)
+        } else {
+            Vec::new()
+        };
+        let available = projects
+            .iter()
+            .filter(|path| path.join(".git").exists())
+            .count();
+        let marker = if scope == default { "*" } else { "" };
+        eprintln!(
+            "{:<8} {:>8} {:>9}  {marker}",
+            scope.name(),
+            projects.len(),
+            available
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn load_saved_config(home: &Path) -> Result<(PathBuf, Option<ProjectConfig>), String> {
@@ -1339,6 +1416,16 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
                         .ok_or_else(|| "--scope requires personal, work or archive".to_owned())?,
                 );
             }
+            "--set-default-scope" if target.is_none() && command == Command::Jump => {
+                let selected = args
+                    .next()
+                    .as_deref()
+                    .and_then(Scope::from_name)
+                    .ok_or_else(|| {
+                        "--set-default-scope requires personal, work or archive".to_owned()
+                    })?;
+                command = Command::SetDefaultScope(selected);
+            }
             "--root" => {
                 let Some(value) = args.next() else {
                     return Err("--root requires a directory".to_owned());
@@ -1355,6 +1442,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
             }
             _ if arg.starts_with('-') => return Err(format!("unknown argument: {arg}")),
             "scan" if target.is_none() && command == Command::Jump => command = Command::Scan,
+            "scopes" if target.is_none() && command == Command::Jump => command = Command::Scopes,
             "config" if target.is_none() => {
                 if command != Command::Jump {
                     return Err(format!("unexpected argument: {arg}"));
@@ -1387,6 +1475,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
                         | Command::Scan
                         | Command::Update
                         | Command::Config
+                        | Command::Scopes
+                        | Command::SetDefaultScope(_)
                         | Command::RecordJump
                 ) {
                     return Err(format!("unexpected argument: {arg}"));
@@ -1406,6 +1496,9 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
     if command == Command::Scan && (copy_path || frequent) {
         return Err("hop scan accepts --root and --no-color".to_owned());
     }
+    if matches!(command, Command::Scopes | Command::SetDefaultScope(_)) && (copy_path || frequent) {
+        return Err("Scope management accepts only --no-color".to_owned());
+    }
     if scope.is_some() && !matches!(command, Command::Jump | Command::List | Command::Help) {
         return Err("--scope is only supported for jumps and hop list".to_owned());
     }
@@ -1415,7 +1508,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options, String> {
 
     Ok(Options {
         command,
-        scope: scope.unwrap_or_default(),
+        scope,
         root,
         target,
         copy_path,
@@ -1658,6 +1751,8 @@ Tiny interactive project navigator for shells on local machines, VMs, and VPS ho
 {}:
     hop [<target>] [--copy-path] [--frequent] [--no-color] [--scope <scope>]
     hop list [--frequent] [--no-color] [--scope <scope>]
+    hop scopes [--no-color]
+    hop --set-default-scope <scope>
     hop scan [--root <dir>]
     hop stats [--no-color]
     hop ~
@@ -1667,6 +1762,7 @@ Tiny interactive project navigator for shells on local machines, VMs, and VPS ho
 
 {}:
     list             Print the project list without prompting for a selection
+    scopes           Show all scopes, their project counts and the default
     scan             Find Git repositories and report differences without changing config
     stats            Show local jump counts and interactive search times
     config           Locate and validate a scoped config, or refresh a legacy config
@@ -1676,7 +1772,9 @@ Tiny interactive project navigator for shells on local machines, VMs, and VPS ho
     --copy-path      Copy the selected path instead of printing it
     --frequent       Rank all projects by successful jump count
     --root <dir>      Set the directory for hop scan or legacy config
-    --scope <scope>  Select personal (default), work or archive for jumps and list
+    --scope <scope>  Select personal, work or archive for this jump or list
+    --set-default-scope <scope>
+                     Save the default view scope for this Hop home (initially personal)
     --no-color        Disable ANSI color output
     -v, -V, --version Print version
     -h, --help        Print help

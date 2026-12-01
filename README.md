@@ -154,6 +154,8 @@ hop ~
 hop --scope work
 hop A1 --scope work
 hop list --scope work
+hop scopes
+hop --set-default-scope work
 hop scan
 hop config
 hop -v
@@ -213,12 +215,17 @@ outcome for the retained local log. Search time runs from the selection prompt
 to a valid selection or cancellation, including time spent on invalid attempts.
 Direct selectors, piped input, and copy mode are excluded.
 
-Hop defaults to Personal, regardless of the current directory. Use
-`hop --scope work` to choose a Work destination, `hop A1 --scope work` to jump
-directly, and `hop list --scope work` to preview the view. `--scope archive`
-selects retired material the same way.
-Selectors and the frequent view use only the selected scope. Navigation loads
-the saved config and checks registered paths without recursively scanning.
+Hop opens Personal until you choose a default with
+`hop --set-default-scope personal|work|archive`. This preference lives in
+`default-scope` under the current Hop home. Use `--scope` to override it for
+one invocation. The scope controls each view and its selectors, including
+the frequent view. A destination name still resolves across scopes.
+
+`hop scopes` lists Personal, Work and Archive, marks the default, and shows
+how many repository items are registered and available. Counts exclude
+section roots exposed through selector `0`. The command checks registered
+paths and does no recursive discovery. Work and Archive require scoped
+routing or a version 5 config.
 
 ### Scoped configuration
 

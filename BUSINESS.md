@@ -17,8 +17,11 @@ change to its shell integration.
 
 ## Core flows and invariants
 
-- Personal is the default scope. Jumps and lists accept `--scope personal`,
-  `--scope work`, or `--scope archive` to select saved sections explicitly. Navigation checks registered paths without recursive discovery.
+- Personal is the initial scope. The user can set a default per Hop home and
+  override it on one jump or list with `--scope`. Navigation checks registered
+  paths without recursive discovery.
+- The scope overview marks the default and shows registered and available
+  repository items. Section root shortcuts do not contribute to these counts.
 - A destination has one section. A registered root or item and its descendants
   belong to the same section. Container folders may organize groups on disk.
 - `hop scan` shows progress and reports candidates without assigning them to

@@ -315,6 +315,41 @@ pub fn write_project_config(path: &Path, config: &ProjectConfig) -> io::Result<(
     fs::write(path, render_project_config(config))
 }
 
+pub fn load_default_scope(home: &Path) -> Result<Scope, String> {
+    let path = cli_home_path(home).join("default-scope");
+    match fs::read_to_string(&path) {
+        Ok(contents) => Scope::from_name(contents.trim()).ok_or_else(|| {
+            format!(
+                "Invalid default scope in {}; set it with `hop --set-default-scope personal`.",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Scope::default()),
+        Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+    }
+}
+
+pub fn write_default_scope(home: &Path, scope: Scope) -> io::Result<()> {
+    let path = cli_home_path(home).join("default-scope");
+    let contents = format!("{}\n", scope.name());
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "default-scope must be a regular file",
+            ));
+        }
+        Ok(_) => {
+            if fs::read(&path)? == contents.as_bytes() {
+                return Ok(());
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    write_local_state(&path, &contents)
+}
+
 pub fn load_jump_history(path: &Path) -> io::Result<JumpHistory> {
     let contents = fs::read_to_string(path)?;
     parse_jump_history(&contents)
@@ -322,6 +357,10 @@ pub fn load_jump_history(path: &Path) -> io::Result<JumpHistory> {
 }
 
 pub fn write_jump_history(path: &Path, history: &JumpHistory) -> io::Result<()> {
+    write_local_state(path, &render_jump_history(history))
+}
+
+fn write_local_state(path: &Path, contents: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -331,22 +370,23 @@ pub fn write_jump_history(path: &Path, history: &JumpHistory) -> io::Result<()> 
         .and_then(|name| name.to_str())
         .unwrap_or(HISTORY_FILE_NAME);
     let temporary = path.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
     let result = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temporary)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
-        file.write_all(render_jump_history(history).as_bytes())?;
+        file.write_all(contents.as_bytes())?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&temporary, path)
     })();
 

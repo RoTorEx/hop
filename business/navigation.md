@@ -2,11 +2,14 @@
 
 ## Scopes and discovery
 
-Personal, Work, and Archive are explicit saved scopes. Personal is the default
-from any working directory. The `--scope` flag selects one scope for jumps and
-lists, including the frequent view. Archive holds retired material that should
-stay reachable without appearing in the daily views; its routing file is
-optional, and a missing file means an empty scope.
+Personal, Work, and Archive are explicit saved scopes. Personal is the initial
+default from any working directory. `hop --set-default-scope <scope>` saves
+the default in the active Hop home. `--scope` takes precedence for one view,
+including the frequent view. Names continue to resolve across scopes.
+`hop scopes` reports the number of registered items and those with a local
+`.git` marker. Selector `0` is a root shortcut separate from those counts.
+Archive holds retired material that should stay reachable outside the daily
+views. A missing archive routing file defines an empty scope.
 
 The version 5 files under `routing/` record flat sections with a root,
 relative items, and an optional `jump_root = true`. The filename determines
