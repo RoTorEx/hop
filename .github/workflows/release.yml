@@ -82,6 +82,19 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target "${{ matrix.target }}"
 
+      - name: Set up Python for the lookup benchmark
+        if: matrix.target != 'armv7-unknown-linux-gnueabihf'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Compare registry lookups from a user home and nested repository
+        if: matrix.target != 'armv7-unknown-linux-gnueabihf'
+        run: |
+          binary="target/${{ matrix.target }}/release/hop"
+          if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
+          python scripts/bench-lookup.py --binary "$binary" --samples 11
+
       - name: Test Windows PowerShell 5.1 navigation
         if: runner.os == 'Windows'
         shell: powershell
@@ -112,11 +125,15 @@ jobs:
           trap 'rm -rf "$extracted"' EXIT
           tar -xzf "${{ matrix.archive }}" -C "$extracted"
           export HOME="$extracted"
+          mkdir -p "$HOME/.hop" "$HOME/work/fixture/.git"
+          printf 'version = 6\n[[sections]]\nroot = "%s/work"\nitems = ["fixture"]\n' "$HOME" > "$HOME/.hop/config.toml"
+          runner=()
           if [ "${{ matrix.target }}" = armv7-unknown-linux-gnueabihf ]; then
-            $CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER "$extracted/hop" --version --no-color
-          else
-            "$extracted/hop" --version --no-color
+            runner=(qemu-arm -L /usr/arm-linux-gnueabihf)
           fi
+          "${runner[@]}" "$extracted/hop" --version --no-color
+          test "$("${runner[@]}" "$extracted/hop" path fixture)" = "$HOME/work/fixture"
+          "${runner[@]}" "$extracted/hop" list --json | python3 -c 'import json, sys; assert json.load(sys.stdin)[0]["available"]'
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6

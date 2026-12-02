@@ -1,73 +1,22 @@
-# Hop Business Truth
+# Hop
 
-Hop is a local-first project navigator for developers who move between Git
-working directories from bash, zsh, or Windows PowerShell. It discovers projects,
-lets the user select relevant entries, presents selectable views, and delegates the final directory
-change to its shell integration.
+Hop lets someone working in bash, zsh or PowerShell choose a registered directory and enter it in their current shell. Agents can query the same registry from any working directory.
 
-## Actors and concepts
+## Registry and ownership
 
-- The user owns the project configuration and all locally recorded jump data.
-- Discovery finds candidate Git repositories by their `.git` metadata.
-- Users assign saved destinations to flat sections in `routing/personal.toml`,
-  `routing/work.toml`, or the optional `routing/archive.toml`. Each
-  section can register relative items and optionally its root via selector `0`.
-- A successful jump is a directory change completed by the installed shell
-  integration, not merely a selection or copied path.
+The user owns one version 6 `config.toml` in the active Hop home. Its sections group absolute roots and relative item paths into Personal, Work and Archive. An item becomes available when its directory contains a `.git` marker. A section can also register its root as a shortcut to an existing directory. An unavailable entry keeps its name and membership.
 
-## Core flows and invariants
+Each destination belongs to one section. Registered ancestors and descendants must belong to the same section. The user edits registrations explicitly. Scanning reports local discoveries, and migration produces a preview of the old routing files.
 
-- Personal is the initial scope. The user can set a default per Hop home and
-  override it on one jump or list with `--scope`. Navigation checks registered
-  paths without recursive discovery.
-- The scope overview marks the default and shows registered and available
-  repository items. Section root shortcuts do not contribute to these counts.
-- A destination has one section. A registered root or item and its descendants
-  belong to the same section. Container folders may organize groups on disk.
-- `hop scan` shows progress and reports candidates without assigning them to
-  sections or replacing configured paths. `hop config` retains the legacy
-  bootstrap and refresh workflow for version 1–4 configs.
-- The default view sorts sections by full root path and their items by relative path, and addresses them with
-  selectors such as `A1`.
-- The frequent view globally ranks configured projects and section roots by successful jump
-  count and addresses them with numeric positions such as `1`.
-- UI and diagnostics go to stderr. A selected path is the only stdout emitted
-  in jump mode, so shell integration remains safe.
-- Configuration, jump history, and navigation stay local. Hop sends no
-  telemetry.
-- Copying a path, selecting a path without an active shell integration, a
-  failed `cd`, and the `hop ~` shortcut do not count as project jumps.
-- A jump count belongs to the destination's name, so it survives moving the
-  project to another folder or scope. The same name is a jump target in every
-  scope, which lets instructions name a project instead of its path.
+## Navigation
 
-## Non-goals
+- The default view groups the active scope by section. The frequent view ranks available destinations in that scope by successful jumps.
+- A destination name is shared across scopes. When projects share a folder name, Hop uses distinguishing trailing folders. Moving a project while retaining its name preserves its count.
+- A successful jump means the shell completed its directory change. The bridge records that outcome. Selection, cancellation, copying and the Hop home shortcut have separate semantics.
+- Human output uses stderr. Scripts get a path from `hop path <name>` and registry records from `hop list --json`. A generated `index.json` supports clients that read files directly.
 
-- Hop does not synchronize configuration or history between machines.
-- Frequent ranking is not a recommendation engine and does not use recency,
-  decay, or remote activity.
-- Selectors are positions in the current view, not permanent project IDs.
+## Installation and data
 
-## Detailed truth map
+An explicit `HOP_HOME` selects state first. An installed binary otherwise uses its standalone or marked installation directory. Development binaries default to `~/.hop`. Installing with `--dir` lets the user keep a self-contained copy anywhere, including in a personal toolbelt.
 
-- [Navigation and ranking](business/navigation.md) — views, selector semantics,
-  counting, persistence, and ordering.
-- `src/lib.rs` — discovery, configuration, history, grouping, and ranking.
-- `src/main.rs` — CLI routing, terminal rendering, and shell integration.
-- `docs/architecture/overview.md` — technical flow and system boundaries.
-
-## Installation and local state
-
-The executable, configuration and jump history live together under `~/.hop`
-on a new installation. Users can choose another home, such as
-`~/.toolbelt/hop`, and a supported shell bridge adds its binary directory to
-`PATH`. Discovery includes nested Git repositories and skips symbolic links
-and dependency/build directories. Each discovered path is listed once.
-The normal list keeps root selector `0` implicit; it adds no Root row.
-
-## Local product usage evidence
-
-Record meaningful workflow outcomes locally, with bounded storage and no source
-content. [Usage logging](docs/usage-logging.md) owns the event and retention
-contract. Successful API calls, prepared artifacts and user-reported outcomes
-must not be presented as broader business success.
+The registry, default scope, jump history and bounded usage events stay local. The installer and the explicit Unix update command download distribution files. See [navigation and ranking](business/navigation.md), [architecture](docs/architecture/overview.md) and [usage logging](docs/usage-logging.md).

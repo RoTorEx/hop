@@ -1,0 +1,122 @@
+use crate::registry::Scope;
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Debug, Parser)]
+#[command(name = "hop", version = concat!("v", env!("CARGO_PKG_VERSION")), about = "Jump to a registered project",
+    disable_version_flag = true,
+    arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
+    after_help = "Use A1 for a section item, A0 for its enabled root, a number for a frequent position, or ~ for the Hop home.")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Action>,
+    /// Project name, section selector, frequent position or ~
+    pub target: Option<String>,
+    /// Override the saved scope for this jump or list
+    #[arg(long, global = true)]
+    pub scope: Option<Scope>,
+    /// Rank available destinations by successful jumps
+    #[arg(long, global = true)]
+    pub frequent: bool,
+    /// Copy the selected path to the system clipboard
+    #[arg(long)]
+    pub copy_path: bool,
+    /// Store the default scope in the current Hop home
+    #[arg(long, group = "operation", conflicts_with = "target")]
+    pub set_default_scope: Option<Scope>,
+    /// Generate integration for the calling shell
+    #[arg(long, group = "operation", conflicts_with = "target")]
+    pub shell_init: bool,
+    #[arg(long, hide = true, requires = "shell_init")]
+    pub install_loader: bool,
+    #[arg(long, hide = true, global = true)]
+    pub shell_bridge: bool,
+    #[arg(long, hide = true, group = "operation", conflicts_with = "target")]
+    pub record_jump: Option<PathBuf>,
+    #[arg(long, hide = true, requires = "record_jump")]
+    pub record_from: Option<PathBuf>,
+    #[arg(long, hide = true, group = "operation", conflicts_with = "target")]
+    pub record_jump_failed: bool,
+    /// Disable terminal colors
+    #[arg(long, global = true)]
+    pub no_color: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Action {
+    /// Preview the available destinations
+    List {
+        /// Emit JSON registry entries, including unavailable destinations
+        #[arg(long)]
+        json: bool,
+        /// Include personal, work and archive in the JSON output
+        #[arg(long, requires = "json", conflicts_with = "scope")]
+        all_scopes: bool,
+    },
+    /// Print one registered path across all scopes, including reserved names
+    Path { name: String },
+    /// Write the current registry to index.json in the active home
+    Index,
+    /// Validate config.toml and show its path
+    Config,
+    /// Print a version 6 preview of version 5 routing
+    Migrate {
+        /// Save the preview to a new file
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Report discovered Git repositories and unavailable destinations
+    Scan {
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Show registered and available item counts by scope
+    Scopes,
+    /// Show lifetime jumps and retained interactive search times
+    Stats,
+    /// Update the installed Unix binary and shell bridge
+    Update,
+}
+
+impl Cli {
+    pub fn validate(&self) -> Result<(), String> {
+        let operation = self.shell_init
+            || self.record_jump_failed
+            || self.record_jump.is_some()
+            || self.set_default_scope.is_some();
+        if self.command.is_some() && (operation || self.target.is_some() || self.copy_path) {
+            return Err("A subcommand cannot be combined with a jump or another operation".into());
+        }
+        if operation && self.copy_path {
+            return Err("--copy-path requires a jump".into());
+        }
+        if (self.scope.is_some() || self.frequent)
+            && (operation || !matches!(self.command, None | Some(Action::List { .. })))
+        {
+            return Err("--scope and --frequent apply to jumps and lists".into());
+        }
+        if self.frequent && matches!(self.command, Some(Action::List { json: true, .. })) {
+            return Err("--frequent applies to human lists".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_take_literal_names_and_scope_has_both_spellings() {
+        for name in ["A1", "list", "12"] {
+            assert!(
+                matches!(Cli::try_parse_from(["hop", "path", name]).unwrap().command, Some(Action::Path { name: n }) if n == name)
+            );
+        }
+        for args in [
+            vec!["hop", "--scope=work", "list"],
+            vec!["hop", "list", "--scope", "work"],
+        ] {
+            assert_eq!(Cli::try_parse_from(args).unwrap().scope, Some(Scope::Work));
+        }
+    }
+}
