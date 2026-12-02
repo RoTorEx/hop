@@ -195,11 +195,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' release-source/Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$version"
+          flags=(--latest)
+          case "$version" in *-alpha.*|*-beta.*|*-rc.*) flags=(--prerelease --latest=false) ;; esac
           if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$draft" = true ]; then
               gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
               gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-                --draft=false --notes-file release-notes.md
+                --draft=false --notes-file release-notes.md "${flags[@]}"
             else
               published=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)
               expected=$(basename -a dist/* | sort)
@@ -207,5 +211,5 @@ jobs:
             fi
           else
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-              --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+              --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
           fi
