@@ -1,6 +1,6 @@
 # Registry lookup benchmark
 
-Measured on 2026-12-02. Use **`hop path <name>` as the primary harness command** wherever the client permits it. One successful lookup returned the checked destination in 25 tokens. It also reported ambiguous names and missing projects through its exit status. Use `hop list --json --all-scopes` when a tool needs current availability for the entire registry. For a model reading the complete registry into context, the source TOML had the smallest payload. The flat index suits file-only clients that can read it and regenerate it after a config edit.
+Measured on 2026-12-02. Use **`hop path <name>` as the primary harness command** wherever the client permits it. One successful lookup returned the checked destination in 25 tokens. It also reported ambiguous names and missing projects through its exit status. Use `hop list --json --all-scopes` when a tool needs current availability for the entire registry. For a model reading the complete registry into context, the source TOML had the smallest payload. Candidate C (`hop index` / `index.json`) was subsequently removed because it was 3.7x larger in tokens than `config.toml` and became stale after config edits.
 
 ## Latency and context
 
