@@ -212,32 +212,6 @@ fn single_registry_drives_jump_lookup_json_and_index() {
         .len(),
         2
     );
-    assert!(ok(w.run(&["index"])).stdout.is_empty());
-    ok(w.run(&["index"]));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(home.join("index.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o400
-        );
-    }
-    let index: serde_json::Value =
-        serde_json::from_slice(&fs::read(home.join("index.json")).unwrap()).unwrap();
-    assert_eq!(index.as_object().unwrap().len(), entries.len());
-    for entry in &entries {
-        let location = &index[entry["name"].as_str().unwrap()];
-        assert_eq!(location["path"], entry["path"]);
-        assert_eq!(location["scope"], entry["scope"]);
-        assert_eq!(
-            location["jump_root"].as_bool().unwrap_or(false),
-            entry["jump_root"]
-        );
-    }
     let list = ok(w.run(&["list"]));
     assert!(list.stdout.is_empty());
     let ui = String::from_utf8(list.stderr).unwrap();

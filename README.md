@@ -84,12 +84,11 @@ hop path list
 hop path A1
 hop list --json --all-scopes
 hop list --json --scope work
-hop index
 ```
 
 `path` takes a literal destination name, including command names and selectors. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Human lists use stderr.
 
-For a file-only consumer, read the TOML registry directly or run `hop index` to generate `index.json`. Its keys are exact destination names. Values contain `path`, `scope` and, for root shortcuts, `jump_root: true`. Regenerate after edits. Availability is checked at lookup time by the CLI. See the [benchmark report](docs/reports/lookup-benchmark.md).
+For a file-only consumer, read `config.toml` directly. See the [benchmark report](docs/reports/lookup-benchmark.md).
 
 ## Distribution and updates
 

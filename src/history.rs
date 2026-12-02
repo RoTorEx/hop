@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::home::{StateAccess, write_state};
+use crate::home::write_state;
 use crate::registry::{DestinationNames, Entry, Registry, Scope, compare_paths};
 use serde::{Deserialize, Serialize};
 
@@ -106,11 +106,7 @@ pub fn record(home: &Path, names: &DestinationNames, path: &Path) -> io::Result<
         projects: history.into_values().collect(),
     })
     .map_err(io::Error::other)?;
-    write_state(
-        &home.join("history.toml"),
-        contents.as_bytes(),
-        StateAccess::ReadWrite,
-    )
+    write_state(&home.join("history.toml"), contents.as_bytes())
 }
 
 pub fn ranked<'a>(
