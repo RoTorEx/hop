@@ -1,9 +1,11 @@
 use crate::registry::Scope;
+use crate::ui;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(name = "hop", version = concat!("v", env!("CARGO_PKG_VERSION")), about = "Jump to a registered project",
+    styles = ui::HELP_STYLES,
     disable_version_flag = true,
     arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
     after_help = "Use A1 for a section item, A0 for its enabled root, a number for a frequent position, or ~ for the Hop home.")]
@@ -77,6 +79,23 @@ pub enum Action {
 }
 
 impl Cli {
+    pub fn print_parse_message(error: &clap::Error) {
+        // Help and version can stop parsing before clap returns the global flags.
+        let color = ui::color_enabled()
+            && !std::env::args_os()
+                .skip(1)
+                .take_while(|arg| arg != "--")
+                .any(|arg| arg == "--no-color");
+        if error.kind() == clap::error::ErrorKind::DisplayHelp {
+            eprintln!("{}\n", ui::help_title(color));
+        }
+        if color {
+            eprint!("{}", error.render().ansi());
+        } else {
+            eprint!("{error}");
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let operation = self.shell_init
             || self.record_jump_failed
@@ -103,6 +122,20 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn help_styles_headings_and_keeps_registry_commands_in_plain_output() {
+        let help = Cli::command().render_long_help();
+        let styled = help.ansi().to_string();
+        for heading in ["Usage", "Commands", "Options"] {
+            assert!(styled.contains(&format!("\x1b[94m{heading}")), "{styled:?}");
+        }
+        let plain = help.to_string();
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("migrate") && plain.contains("path"));
+    }
+
     #[test]
     fn paths_take_literal_names_and_scope_has_both_spellings() {
         for name in ["A1", "list", "12"] {
