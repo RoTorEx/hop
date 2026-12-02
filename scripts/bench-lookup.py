@@ -76,14 +76,13 @@ def measure(fn, samples):
 
 
 def run(user, home, binary, samples, encoding):
-    config, index = home / "config.toml", home / "index.json"
+    config = home / "config.toml"
     env = dict(os.environ, HOME=str(user), USERPROFILE=str(user), NO_COLOR="1")
     env.pop("HOP_HOME", None)
 
     def cli(cwd, *args, check=True):
         return subprocess.run([binary, *args], env=env, cwd=cwd, capture_output=True, check=check)
 
-    cli(user, "index")
     nested = user / "workspace/group-00/editor"
     result = {"platform": platform.platform(), "architecture": platform.machine(), "samples": samples,
               "binary_bytes": binary.stat().st_size, "timings": {}}
@@ -105,26 +104,23 @@ def run(user, home, binary, samples, encoding):
         def b_all():
             return cli(cwd, "list", "--json", "--all-scopes").stdout
 
-        def c():
-            return json.loads(index.read_bytes())
-
         # OS cache is shared. Each B invocation starts a new native process.
-        actions = {"A_read": config.read_bytes, "B_one": b_one, "C_read": index.read_bytes,
-                   "A_one": lambda: one(a()), "C_one": lambda: one(c()), "B_all": b_all,
-                   "A_all": lambda: all_rows(a()), "C_all": lambda: all_rows(c())}
+        actions = {"A_read": config.read_bytes, "B_one": b_one,
+                   "A_one": lambda: one(a()), "B_all": b_all,
+                   "A_all": lambda: all_rows(a())}
         with chdir(cwd):
             result["timings"][label] = {k: measure(f, samples) for k, f in actions.items()}
         rows = {r["name"]: (r["path"], r["scope"], r["jump_root"], r["available"]) for r in json.loads(b_all())}
-        assert rows == all_rows(a()) == all_rows(c())
+        assert rows == all_rows(a())
         only_path = b_one()
-        assert only_path.decode().rstrip("\r\n") == one(a()) == one(c()) == str(nested)
+        assert only_path.decode().rstrip("\r\n") == one(a()) == str(nested)
         assert cli(cwd, "path", "api", check=False).returncode != 0
         assert cli(cwd, "path", "group-01/api").returncode == 0
         assert cli(cwd, "path", "project-01-7", check=False).returncode != 0
 
     result["registered"] = len(rows)
     result["available"] = sum(row[3] for row in rows.values())
-    payload = {"A_file": config.read_bytes(), "B_one": only_path, "B_all": b_all(), "C_file": index.read_bytes()}
+    payload = {"A_file": config.read_bytes(), "B_one": only_path, "B_all": b_all()}
     result["payload"] = {k: {"bytes": len(v)} for k, v in payload.items()}
     if encoding:
         import tiktoken  # Optional. Tokenization runs locally.
@@ -140,9 +136,6 @@ def run(user, home, binary, samples, encoding):
     moved = str(new / "editor")
     assert cli(user, "path", "editor").stdout.decode().rstrip("\r\n") == moved
     assert config_locations(config.read_bytes())["editor"]["path"] == moved
-    assert json.loads(index.read_bytes())["editor"]["path"] == str(nested)
-    cli(user, "index")
-    assert json.loads(index.read_bytes())["editor"]["path"] == moved
     return result
 
 

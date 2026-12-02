@@ -56,33 +56,6 @@ pub struct Sector<'a> {
 }
 
 impl Registry {
-    pub fn index_json(&self) -> Result<Vec<u8>, serde_json::Error> {
-        #[derive(Serialize)]
-        struct Location<'a> {
-            path: &'a Path,
-            scope: Scope,
-            #[serde(skip_serializing_if = "std::ops::Not::not")]
-            jump_root: bool,
-        }
-        let locations: BTreeMap<_, _> = self
-            .entries
-            .iter()
-            .map(|e| {
-                (
-                    &e.name,
-                    Location {
-                        path: &e.path,
-                        scope: e.scope,
-                        jump_root: e.jump_root,
-                    },
-                )
-            })
-            .collect();
-        let mut bytes = serde_json::to_vec(&locations)?;
-        bytes.push(b'\n');
-        Ok(bytes)
-    }
-
     pub fn new(config: &Config) -> Self {
         let mut sections: Vec<_> = config.sections.iter().collect();
         sections.sort_by(|a, b| compare_paths(&a.root, &b.root));

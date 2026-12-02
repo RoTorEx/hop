@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::cli::{Action, Cli};
 use crate::config::{self, Config};
 use crate::history;
-use crate::home::{Home, StateAccess, write_state};
+use crate::home::Home;
 use crate::registry::{self, Entry, Registry, Scope};
 use crate::{scan, shell, ui, update, usage};
 use serde_json::json;
@@ -87,13 +87,6 @@ pub fn run(args: Cli) -> Result<u8, String> {
             return emit(&home.directory, &args);
         }
         Some(Action::Path { name }) => println!("{}", registry()?.lookup(name)?.display()),
-        Some(Action::Index) => {
-            let path = home.directory.join("index.json");
-            let bytes = registry()?.index_json().map_err(|e| e.to_string())?;
-            write_state(&path, &bytes, StateAccess::ReadOnly)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            eprintln!("{}", path.display());
-        }
         Some(Action::Scopes) => scopes(&registry()?, home.default_scope()?),
         Some(Action::List {
             json: true,

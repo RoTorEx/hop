@@ -44,15 +44,6 @@ items = ["$name", "offline"]
     if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($result) -ne $project -or (Get-Location).Path -ne $start) { throw 'Literal Unicode path lookup failed' }
     $rows = hop list --all-scopes --json | ConvertFrom-Json
     if (@($rows).Count -ne 3 -or ($rows | Where-Object name -eq 'offline').available) { throw 'Invalid registry JSON' }
-    hop index
-    hop index
-    $index = Join-Path $kit 'index.json'
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $index -PathType Leaf)) { throw 'Index regeneration failed' }
-    $writable = $false
-    try { $f = [IO.File]::OpenWrite($index); $f.Dispose(); $writable = $true } catch {
-        if ($_.Exception.GetBaseException() -isnot [UnauthorizedAccessException]) { throw }
-    }
-    if ($writable) { throw 'Generated index allowed in-place editing' }
     hop --scope=work A1
     if ($LASTEXITCODE -ne 0 -or (Get-Location).Path -ne $project) { throw 'Shell jump failed' }
     hop $name

@@ -55,8 +55,6 @@ pub enum Action {
     },
     /// Print one registered path across all scopes, including reserved names
     Path { name: String },
-    /// Write the current registry to index.json in the active home
-    Index,
     /// Validate config.toml and show its path
     Config,
     /// Print a version 6 preview of version 5 routing
