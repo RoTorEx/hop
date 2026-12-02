@@ -265,7 +265,7 @@ update_one_profile() {
     mkdir -p "$(dirname "$profile_file")"
     touch "$profile_file"
     line="$(profile_source)"
-    if ! grep -Fqx -- "$line" "$profile_file"; then
+    if ! sed 's/^[[:space:]]*//' "$profile_file" | grep -Fqx -- "$line"; then
         printf '\n%s\n' "$line" >> "$profile_file"
     fi
     echo "Updated $profile_file"

@@ -153,7 +153,7 @@ fn save(home: &Path, sections: &[String]) -> PathBuf {
 }
 
 #[test]
-fn single_registry_drives_jump_lookup_json_and_index() {
+fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
     let p = w.0.join("personal");
