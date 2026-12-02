@@ -135,9 +135,7 @@ make release
 make release-push
 ```
 
-`make release` prompts for the exact `MAJOR.MINOR.PATCH` version, runs checks,
-updates release metadata, creates a dedicated release commit, and creates a
-`vX.Y.Z` tag. `make release-push` pushes `main` and tags.
+Use `make release VERSION=X.Y.Z` or enter the version at the prompt. Alpha, beta and rc tags use `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` and `X.Y.Z-rc.N`. The command checks the release metadata and creates an annotated tag. After review, `make release-push` publishes main and that exact tag.
 
 Pushing a `vX.Y.Z` tag publishes the archives with the version's notes from
 [CHANGELOG.md](CHANGELOG.md). Linux packages cover x86_64, aarch64 and ARMv7.
