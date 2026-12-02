@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-02
+
 - Restore the Hop banner, colored section and project names, aligned frequent
   counts, styled selection prompts and help headings in the terminal.
 
