@@ -334,29 +334,11 @@ native tests for x86_64 and aarch64 and emulated tests for ARMv7, including a
 smoke test of the Linux executables from their archives. Windows verifies
 scoped navigation, directory changes and history in PowerShell 5.1 and 7.
 
-## Kernel sync (sanity check)
-
-```bash
-make vibe-kernel-set
-make vibe-pull
-```
-
-`make vibe-kernel-set` prompts for the parent kernel path and updates `.vibe/KERNEL_SOURCE` (local-only; gitignored).
-
-Confirm these exist after pulling:
-
-- `.vibe/kernel/PRINCIPLES.md`
-- `.githooks/pre-commit`
-- `CHANGELOG.md`
-- `AGENTS.md` contains the `VIBE:KERNEL_ROUTING` markers
-
 ## Docs map
 
 - Keep the repo root minimal. Prefer putting project docs under `docs/` rather than adding many root markdown files.
 - `AGENTS.md` — agent router.
 - `CHANGELOG.md` — release progress (if this project releases).
-- `.vibe/kernel/*.md` — local copies of Vibecoding Kernel instructions (do not edit).
-- `.githooks/` — optional git hooks managed by the kernel (lint gates).
 - `BUSINESS.md` and `business/` — product purpose and navigation rules.
 - `docs/architecture/` — design truth (agents choose scope; keep schemas/diagrams/boundaries up to date).
 - `docs/contracts/` — stable contracts.

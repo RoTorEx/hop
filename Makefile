@@ -1,4 +1,4 @@
-.PHONY: install install-local deps-update cargo-target-dir build typecheck lint fmt test check run version release release-tag release-push vibe-kernel-set vibe-kernel-path vibe-pull
+.PHONY: install install-local deps-update cargo-target-dir build typecheck lint fmt test check run version release release-tag release-push
 
 PROJECT_NAME := $(notdir $(CURDIR))
 CONSTRUCTION_SIDE := $(HOME)/construction_side
@@ -64,48 +64,3 @@ release-push:
 	tag="v$$version"; \
 	git rev-parse -q --verify "refs/tags/$$tag" >/dev/null || { echo "ERROR: missing $$tag. Run make release." >&2; exit 1; }; \
 	git push origin main --follow-tags
-
-vibe-kernel-path:
-	@if [ ! -f ".vibe/KERNEL_SOURCE" ]; then \
-		echo "Missing .vibe/KERNEL_SOURCE."; \
-		echo "Run: make vibe-kernel-set"; \
-		exit 1; \
-	fi; \
-	printf "%s\n" "$$(cat .vibe/KERNEL_SOURCE)"
-
-vibe-kernel-set:
-	@mkdir -p .vibe; \
-	if [ -n "$(KERNEL)" ]; then kernel_root="$(KERNEL)"; else \
-		printf "Kernel path (absolute, contains tools/vibe-pull): " ; \
-		read -r kernel_root; \
-	fi; \
-	if [ -z "$$kernel_root" ]; then echo "ERROR: empty path." >&2; exit 1; fi; \
-	case "$$kernel_root" in /*) ;; *) echo "ERROR: must be an absolute path." >&2; exit 1;; esac; \
-	if [ ! -f "$$kernel_root/tools/vibe-pull" ]; then echo "ERROR: cannot find $$kernel_root/tools/vibe-pull" >&2; exit 1; fi; \
-	printf "%s\n" "$$kernel_root" > .vibe/KERNEL_SOURCE; \
-	echo "Wrote .vibe/KERNEL_SOURCE"
-
-vibe-pull:
-	@if [ ! -f ".vibe/KERNEL_SOURCE" ]; then \
-		echo "Missing .vibe/KERNEL_SOURCE."; \
-		echo "Run: make vibe-kernel-set"; \
-		exit 1; \
-	fi; \
-	kernel_root="$$(cat .vibe/KERNEL_SOURCE)"; \
-	if [ ! -f "$$kernel_root/tools/vibe-pull" ]; then \
-		echo "ERROR: cannot find $$kernel_root/tools/vibe-pull"; \
-		exit 1; \
-	fi; \
-	python3 "$$kernel_root/tools/vibe-pull" .
-
-# VIBE:KERNEL_MAKE_START
-
-.PHONY: vibe-propose
-
-vibe-propose:
-	@test -f .vibe/KERNEL_SOURCE || { echo "Missing .vibe/KERNEL_SOURCE. Run: make vibe-kernel-set" >&2; exit 1; }
-	@kernel_root="$$(sed -n '1p' .vibe/KERNEL_SOURCE)"; \
-	test -f "$$kernel_root/tools/vibe-propose" || { echo "Missing $$kernel_root/tools/vibe-propose. Update the kernel source first." >&2; exit 1; }; \
-	python3 "$$kernel_root/tools/vibe-propose" .
-
-# VIBE:KERNEL_MAKE_END
