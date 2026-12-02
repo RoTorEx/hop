@@ -1,4 +1,4 @@
-"""Compare Hop's three lookup interfaces with an isolated, synthetic install (Python 3.11+)."""
+"""Compare direct TOML reads and CLI lookups in an isolated install (Python 3.11+)."""
 import argparse
 from collections import Counter
 from contextlib import chdir
