@@ -126,6 +126,16 @@ fn stdout(output: std::process::Output) -> String {
         .to_owned()
 }
 
+fn install_test_binary(path: &Path) {
+    let source = env!("CARGO_BIN_EXE_hop");
+    // A concurrent Unix fork can inherit a writable executable descriptor until exec.
+    // The copy process exits with every writer closed before the test runs the file.
+    #[cfg(unix)]
+    ok(Command::new("cp").arg(source).arg(path).output().unwrap());
+    #[cfg(windows)]
+    fs::copy(source, path).unwrap();
+}
+
 fn routes(root: &Path, scope: &str, jump_root: bool, items: &[&str]) -> String {
     format!(
         "[[sections]]\nscope={}\nroot={}\njump_root={jump_root}\nitems={}\n",
@@ -325,8 +335,8 @@ fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
     }
     fs::write(home.join("config.toml"), &preview.stdout).unwrap();
     assert_eq!(
-        stdout(w.run(&["path", "repo"])),
-        root.join("personal/repo").to_str().unwrap()
+        Path::new(&stdout(w.run(&["path", "repo"]))),
+        root.join("personal").join("repo")
     );
     assert!(
         String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
@@ -461,7 +471,7 @@ fn home_override_precedes_markers_and_dev_falls_back_to_standalone() {
         .join("bin")
         .join(format!("hop{}", std::env::consts::EXE_SUFFIX));
     fs::create_dir_all(binary.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_hop"), &binary).unwrap();
+    install_test_binary(&binary);
     // Use config (read only) to probe the dev fallback without creating either home.
     let dev = w.run(&["config"]);
     assert!(
@@ -502,7 +512,7 @@ fn recording_uses_the_home_selected_before_changing_directory() {
     let group = w.0.join("group");
     fs::create_dir_all(group.join("alpha/.git")).unwrap();
     fs::create_dir_all(home.join("bin")).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_hop"), home.join("bin/hop")).unwrap();
+    install_test_binary(&home.join("bin/hop"));
     save(&home, &[routes(&group, "personal", false, &["alpha"])]);
     let run = Command::new("bash")
         .args(["-c", r#"eval "$("$BINARY" --shell-init)"; hop A1"#])
@@ -571,7 +581,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
     let home = w.0.join("kit's space");
     let bin = home.join("bin/hop");
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_hop"), &bin).unwrap();
+    install_test_binary(&bin);
     fs::write(home.join(".hop-install"), "").unwrap();
     let group = w.0.join("group");
     let project = group.join("alpha [1]");
@@ -661,7 +671,7 @@ fn release_update_uses_the_matching_asset_and_keeps_a_working_install_on_failure
     let home = w.0.join("custom kit");
     let bin = home.join("bin/hop");
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_hop"), &bin).unwrap();
+    install_test_binary(&bin);
     fs::write(home.join(".hop-install"), "").unwrap();
     let config = save(&home, &[]);
     let config_bytes = fs::read(&config).unwrap();
