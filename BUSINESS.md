@@ -13,7 +13,7 @@ Each destination belongs to one section. Registered ancestors and descendants mu
 - The default view groups the active scope by section. The frequent view ranks available destinations in that scope by successful jumps.
 - A destination name is shared across scopes. When projects share a folder name, Hop uses distinguishing trailing folders. Moving a project while retaining its name preserves its count.
 - A successful jump means the shell completed its directory change. The bridge records that outcome. Selection, cancellation, copying and the Hop home shortcut have separate semantics.
-- Human output uses stderr. Scripts get a path from `hop path <name>` and registry records from `hop list --json`. A generated `index.json` supports clients that read files directly.
+- Human output uses stderr. Scripts get a path from `hop path <name>` and registry records from `hop list --json`. File-only clients can read `config.toml` directly.
 
 ## Installation and data
 

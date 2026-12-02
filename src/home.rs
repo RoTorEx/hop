@@ -82,19 +82,12 @@ impl Home {
         write_state(
             &self.directory.join("default-scope"),
             format!("{}\n", scope.name()).as_bytes(),
-            StateAccess::ReadWrite,
         )
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StateAccess {
-    ReadOnly,
-    ReadWrite,
-}
-
 /// Persist private generated state using a fresh file on the same filesystem.
-pub(crate) fn write_state(path: &Path, bytes: &[u8], access: StateAccess) -> io::Result<()> {
+pub(crate) fn write_state(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) {
         return Err(io::Error::other(format!(
             "{} must be a regular file",
@@ -106,14 +99,7 @@ pub(crate) fn write_state(path: &Path, bytes: &[u8], access: StateAccess) -> io:
             .ok_or_else(|| io::Error::other("missing parent"))?,
     )?;
     #[cfg(windows)]
-    restrict_to_owner(temporary.path(), access)?;
-    #[cfg(unix)]
-    if access == StateAccess::ReadOnly {
-        use std::os::unix::fs::PermissionsExt;
-        temporary
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o400))?;
-    }
+    restrict_to_owner(temporary.path())?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
     temporary.persist(path)?;
@@ -121,29 +107,20 @@ pub(crate) fn write_state(path: &Path, bytes: &[u8], access: StateAccess) -> io:
 }
 
 #[cfg(windows)]
-fn restrict_to_owner(path: &Path, access: StateAccess) -> io::Result<()> {
+fn restrict_to_owner(path: &Path) -> io::Result<()> {
     // Set the DACL on the empty staging file before any private state is written.
     // The final same-volume rename preserves it even in a shared install directory.
     let script = r#"$ErrorActionPreference = 'Stop'
 $acl = [System.Security.AccessControl.FileSecurity]::new()
 $acl.SetAccessRuleProtection($true, $false)
 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, $env:HOP_STAGING_RIGHTS, 'Allow')
+$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow')
 $acl.SetOwner($sid)
 $acl.AddAccessRule($rule)
 [System.IO.File]::SetAccessControl($env:HOP_STAGING_FILE, $acl)"#;
     let result = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("HOP_STAGING_FILE", path)
-        .env(
-            "HOP_STAGING_RIGHTS",
-            match access {
-                StateAccess::ReadWrite => "FullControl",
-                // Persist clears the temporary attribute and replaces the entry.
-                // Neither operation needs permission to write file contents.
-                StateAccess::ReadOnly => "Read, WriteAttributes, Delete",
-            },
-        )
         .output()?;
     if result.status.success() {
         Ok(())
