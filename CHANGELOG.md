@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Restore the Hop banner, colored section and project names, aligned frequent
+  counts, styled selection prompts and help headings in the terminal.
+
 ## [0.7.0] - 2026-12-02
 
 - Consolidate registrations in version 6 TOML. Preview version 5 migration with

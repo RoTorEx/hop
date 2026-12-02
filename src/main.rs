@@ -5,7 +5,7 @@ fn main() -> ExitCode {
     let args = match hop::Cli::try_parse() {
         Ok(args) => args,
         Err(error) => {
-            eprint!("{error}");
+            hop::Cli::print_parse_message(&error);
             return ExitCode::from(error.exit_code() as u8);
         }
     };

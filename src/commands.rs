@@ -200,28 +200,44 @@ fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> 
         if let Some(t) = target {
             Some(position(&rows, t)?)
         } else {
-            ui::render_frequent(&rows, scope, color);
+            ui::render_frequent(
+                &mut io::stderr().lock(),
+                &rows,
+                scope,
+                home.user.as_deref(),
+                color,
+            )
+            .map_err(|e| e.to_string())?;
             if list {
                 return Ok(0);
             }
             if rows.is_empty() {
                 return Err(format!("No available {} destinations", scope.name()));
             }
-            ui::prompt(true, args.copy_path, |s| position(&rows, s))?
+            ui::prompt(true, args.copy_path, color, |s| position(&rows, s))?
         }
     } else {
         let sectors = registry.sectors(scope);
         if let Some(t) = target {
             Some(registry::select(&sectors, t)?)
         } else {
-            ui::render(&sectors, scope, color);
+            ui::render(
+                &mut io::stderr().lock(),
+                &sectors,
+                scope,
+                home.user.as_deref(),
+                color,
+            )
+            .map_err(|e| e.to_string())?;
             if list {
                 return Ok(0);
             }
             if sectors.is_empty() {
                 return Err(format!("No available {} destinations", scope.name()));
             }
-            ui::prompt(false, args.copy_path, |s| registry::select(&sectors, s))?
+            ui::prompt(false, args.copy_path, color, |s| {
+                registry::select(&sectors, s)
+            })?
         }
     };
     selected.map_or(Ok(1), |p| emit(p, args))
