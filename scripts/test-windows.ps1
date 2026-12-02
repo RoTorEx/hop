@@ -41,7 +41,7 @@ items = ["$name", "offline"]
     if ((@($env:Path -split ';' | Where-Object { $_ -eq $bin })).Count -ne 1) { throw 'Duplicate or missing PATH entry' }
     $start = (Get-Location).Path
     $result = hop path $name
-    if ($LASTEXITCODE -ne 0 -or $result -ne $project -or (Get-Location).Path -ne $start) { throw 'Literal Unicode path lookup failed' }
+    if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($result) -ne $project -or (Get-Location).Path -ne $start) { throw 'Literal Unicode path lookup failed' }
     $rows = hop list --all-scopes --json | ConvertFrom-Json
     if (@($rows).Count -ne 3 -or ($rows | Where-Object name -eq 'offline').available) { throw 'Invalid registry JSON' }
     hop index
