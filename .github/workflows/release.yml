@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, verify/hop-v6-3c13901]
     tags:
       - "v*.*.*"
 
