@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
 - Consolidate registrations in version 6 TOML. Preview version 5 migration with
   `hop migrate` and select an installation explicitly with `HOP_HOME`.
 - Add literal `hop path` lookups and scoped JSON lists.
