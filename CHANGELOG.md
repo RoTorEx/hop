@@ -4,6 +4,11 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Consolidate registrations in version 6 TOML. Preview version 5 migration with
+  `hop migrate` and select an installation explicitly with `HOP_HOME`.
+- Add literal `hop path` lookups, JSON lists and an on-demand name index.
+  The shell bridge passes machine output through and records completed jumps.
+
 ## [0.6.2] - 2026-12-01
 
 - Add `hop scopes` to show the default and the registered and available projects

@@ -1,109 +1,33 @@
-# Hop Architecture
+# Hop architecture
 
-`hop` is a local-first shell companion for quickly moving between Git projects
-on developer machines, VMs, and VPS hosts.
+`main.rs` parses the typed CLI, writes diagnostics to stderr and maps command results to exit status. `lib.rs` exposes the Rust interfaces. The runtime has four data flows.
 
-## Runtime Flow
+| Flow | Modules | Inputs and results |
+| --- | --- | --- |
+| Resolve the installation | `home.rs` | `HOP_HOME`, otherwise the running binary in a conventional or marked install, otherwise `~/.hop`. The user profile is `USERPROFILE` on Windows and `HOME` on Unix. |
+| Read and validate registrations | `config.rs`, `registry.rs` | Serde parses version 6 TOML. Ownership checks include the lexical path and resolved filesystem aliases. One registry provides global names, availability, grouped selectors, machine output and the derived index. |
+| Select and record | `cli.rs`, `commands.rs`, `ui.rs`, `shell.rs`, `history.rs` | The typed command selects the view. Crossterm guards raw terminal mode. The shell performs the directory change, then calls the recorder. A separate lock file protects history across atomic replacements. |
+| Scan, observe and update | `scan.rs`, `usage.rs`, `usage/storage.rs`, `update.rs` | Scans traverse explicit or configured roots. Windows uses PowerShell DriveInfo for ready fixed disks. Local events rotate under a lock. Unix updates stage and validate the matching release archive. |
 
-1. Jump mode loads both version 5 files under `~/.hop/routing/`.
-   Without the routing directory, it reads the legacy `config.toml`.
-2. Explicit `hop scan` walks the selected filesystem scope and reports candidates.
-   Legacy `hop config` also scans when creating or refreshing a legacy config.
-3. Navigation checks only saved project availability. Help, version, shell init,
-   and update do not check the project tree.
-4. A directory below a scan root is treated as a project when it contains
-   `.git`.
-5. Known noisy directories such as `construction_side`, `node_modules`,
-   `target`, virtualenvs, caches, and hidden directories are skipped.
-6. Sections sort by full root path and items by relative path, using natural
-   alphanumeric order. Version 5 filters explicit sections by Personal, Work or
-   Archive, and validates ownership across all scopes before selection.
-7. The interactive UI is written to stderr.
-8. Jump mode writes the selected path as the only stdout output.
-9. The `~` target is a shortcut for the hop home directory,
-   `~/.hop`.
-10. Copy mode writes no stdout and sends the selected path to the system
-   clipboard with an available platform clipboard command.
-11. Profile files contain only one integration line:
-    `source "$HOME/.hop/init.zsh"`. The bridge idempotently adds
-    `~/.hop/bin` to PATH, calls the absolute installed binary, captures
-    its stdout, validates the returned directory, and runs `cd` in the caller
-    shell. The Rust CLI owns all argument parsing.
-12. If the raw executable runs from a terminal without the bridge, it reports
-    that it cannot change its parent shell instead of silently printing a path.
-13. `--frequent` loads local jump history, globally sorts configured projects by
-    descending count and alphanumeric path, and uses one-based numeric
-    selectors instead of sector labels.
-14. After a project `cd` succeeds, the shell bridge invokes the executable's
-    internal recorder. The recorder atomically updates
-    `~/.hop/history.toml`, keyed by a destination name derived from the
-    registered paths; copy mode, failed changes, and `hop ~` do not record a
-    jump.
-15. `list` renders the default grouped view, or the ranked view when combined
-    with `--frequent`, and exits without reading a selection or writing a path
-    to stdout.
+## Command output
 
-Each routing file stores flat sections for one scope. A section root can be a display
-container or a registered destination. Parsing validates registered path
-ownership even across scopes. Navigation filters available destinations,
-assigns consecutive letters, and resolves the selector against that view.
-The frequent view uses the same destinations and the history store.
+Jump mode emits a single selected path. In a raw terminal it displays activation guidance. Human lists, help, version, progress, stats and errors use stderr. Literal name lookups, JSON lists, migration previews and shell initialization write their payloads to stdout. Copied paths go directly to the platform clipboard program.
 
-`hop scan` walks local directories and sends progress and its report to stderr,
-preserving the shell integration's stdout protocol. It does not write the
-project config. Legacy bootstrap and refresh through `hop config` group
-discovered repositories by immediate parent and save version 4.
+Both generated shells invoke the absolute executable with a private bridge flag. A distinct internal exit status identifies a successful jump. Other successful results pass through to the caller, including a one-line path returned by `hop path`. Only a jump can change the calling shell's directory. The bridge reports a failed validation or directory change via `--record-jump-failed`.
 
-The binary never changes directory itself because child processes cannot change
-the parent shell's working directory; the installed `hop` shell wrapper
-provides that behavior.
+## Files in one home
 
-## Boundaries
+| Path | Owner and meaning |
+| --- | --- |
+| `config.toml` | User-edited version 6 registry and scan settings |
+| `default-scope` | Local scope choice |
+| `history.toml`, `history.lock` | Version 2 name-keyed counts and their exclusive writer lock |
+| `index.json` | On-demand name-to-location mapping across all scopes |
+| `logs/events.jsonl` | Bounded local outcomes and interactive search durations |
+| `bin/hop` or `bin/hop.exe`, `.hop-install` | Executable and installation marker |
+| `init.zsh` | Unix startup file that loads the bridge generated by the installed executable |
+| `gh-token`, `update.lock` | Optional owner-only Unix update credential and update serialization |
 
-The paths below are relative to the default `~/.hop` home. Executables in
-`~/.hop`, `~/.toolbelt/hop` or a custom installation with a
-`.hop-install` marker use their own home. Other binaries use `~/.hop`, with a
-fallback to the legacy Toolbelt home if only it exists.
+Unix updates extract just the executable, generate its bridge as a preflight check, and stage files on their destination filesystems. The loader works with either executable, so the binary rename switches the implementation even if an update stops between file renames. The private download first selects a release asset by name and then requests its binary content. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)
 
-- The CLI reads local directory metadata only.
-- `hop config` writes local project selection state to
-  `~/.hop/config.toml`.
-- The CLI writes bounded local usage logs and sends no telemetry. It writes local successful-jump
-  counts to `~/.hop/history.toml`; `--copy-path` explicitly writes the
-  selected path to the system clipboard.
-- Network access is limited to the optional installer, GitHub release flow, and
-  explicit `hop update` command.
-- Installation writes one binary to `~/.hop/bin/hop`, writes the
-  shell bridge to `~/.hop/init.zsh`, and updates only the active
-  bash/zsh profile with one idempotent source line. Unsupported shells are left
-  unchanged. The installer removes the known root-level binary and legacy
-  Hop profile entries without touching config, tokens, or caches.
-- `make install-local` installs the current checkout through the same installer
-  path without downloading a GitHub source archive.
-- For authenticated GitHub installs, the installer reads `GH_INSTALLER_TOKEN`
-  and stores it at `~/.hop/gh-token` with mode `0600` for later
-  updates.
-- `hop update` downloads the latest matching release archive from GitHub
-  Releases, using `~/.hop/gh-token` when present, and refreshes the
-  current executable and root-level generated shell bridge through atomic file
-  replacements. The updater recognizes both legacy root-level and `bin/`
-  executable layouts.
-
-## Windows
-
-Windows x86_64 releases contain `hop.exe` in a ZIP archive. The Windows binary
-uses `USERPROFILE` for local state and emits a PowerShell function from
-`--shell-init`. The bridge adds the binary directory to the session's
-`PATH`. The function uses the absolute executable path, changes the
-caller directory with `Set-Location -LiteralPath`, and records successful
-project jumps. Native output is decoded as UTF-8 to preserve Unicode paths.
-Copy mode calls PowerShell `Set-Clipboard`. Windows updates are manual ZIP
-replacement after the executable exits; the Unix self-updater is unchanged.
-
-Windows default discovery queries PowerShell's
-[`System.IO.DriveInfo`](https://learn.microsoft.com/en-us/dotnet/api/system.io.driveinfo) for fixed,
-ready drive roots, validates the returned drive-letter paths, and combines
-per-root scans. No Win32 unsafe code or new dependency is needed. Config format
-3 introduced `scan_all_drives = true`; format 4 adds explicit sections while
-retaining that scope. Full-drive scanning is available through `hop scan` or
-legacy config bootstrap and refresh.
+`hop migrate` reads the old split routing files only on explicit request. Their filenames supply the authoritative scopes. Any old sections in the shared settings file were inactive under split routing. The helper also accepts a single version 5 registry. It validates the complete result before printing it or creating a new output file. See [navigation and ranking](../../business/navigation.md) and [the benchmark](../reports/lookup-benchmark.md).

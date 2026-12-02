@@ -21,6 +21,8 @@ impl Workspace {
                 .as_nanos()
         ));
         fs::create_dir(&root).unwrap();
+        #[cfg(unix)]
+        let root = fs::canonicalize(root).unwrap();
         Self(root)
     }
 
@@ -34,6 +36,7 @@ impl Workspace {
             .current_dir(&self.0)
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
+            .env_remove("HOP_HOME")
             .env("NO_COLOR", "1")
             .output()
             .unwrap()
@@ -43,152 +46,6 @@ impl Workspace {
 impl Drop for Workspace {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[test]
-fn projects_are_discovered_only_on_explicit_config_refresh() {
-    let workspace = Workspace::new();
-    let projects = workspace.0.join("projects");
-    fs::create_dir_all(projects.join("saved-project/.git")).unwrap();
-    let refresh = || workspace.run(&["config", "--root", projects.to_str().unwrap()]);
-    let refreshed = refresh();
-    assert!(refreshed.status.success(), "{refreshed:?}");
-
-    fs::create_dir_all(projects.join("new-project/.git")).unwrap();
-    for args in [vec!["list"], vec![], vec!["--version"], vec!["--help"]] {
-        // Empty input cancels ordinary navigation after rendering its saved list.
-        let output = workspace.run(&args);
-        assert_eq!(
-            output.status.code(),
-            Some(if args.is_empty() { 1 } else { 0 }),
-            "{output:?}"
-        );
-        let ui = String::from_utf8(output.stderr).unwrap();
-        assert!(!ui.contains("new-project"), "{ui}");
-        assert!(!ui.contains("differs from config"), "{ui}");
-    }
-
-    let refreshed = refresh();
-    assert!(refreshed.status.success(), "{refreshed:?}");
-    let output = workspace.run(&["list"]);
-    assert!(output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("new-project")
-    );
-
-    fs::remove_dir_all(projects.join("saved-project")).unwrap();
-    let output = workspace.run(&["list"]);
-    assert!(output.status.success());
-    assert!(
-        !String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("saved-project")
-    );
-}
-
-#[test]
-fn installed_binaries_keep_routing_history_and_usage_in_their_own_home() {
-    let workspace = Workspace::new();
-    let default_home = workspace.0.join(".hop");
-    let legacy_home = workspace.0.join(".toolbelt/hop");
-    let custom_home = workspace.0.join("alex's Tool Belt/hop");
-
-    fs::create_dir_all(&legacy_home).unwrap();
-    let output = workspace.run(&["~"]);
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim_end(),
-        legacy_home.to_string_lossy()
-    );
-    assert!(!default_home.exists());
-
-    fs::create_dir_all(&custom_home).unwrap();
-    fs::write(custom_home.join(".hop-install"), "").unwrap();
-    let homes = [
-        (&default_home, "default-project"),
-        (&legacy_home, "legacy-project"),
-        (&custom_home, "custom-project"),
-    ];
-    let mut binaries = Vec::new();
-
-    for (index, (home, name)) in homes.iter().enumerate() {
-        let binary = home
-            .join(if index == 1 { "" } else { "bin" })
-            .join(format!("hop{}", std::env::consts::EXE_SUFFIX));
-        fs::create_dir_all(binary.parent().unwrap()).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_hop"), &binary).unwrap();
-
-        let project_root = workspace.0.join(name);
-        fs::create_dir_all(project_root.join(".git")).unwrap();
-        let config = workspace.run_binary(
-            &binary,
-            &[
-                "config",
-                "--root",
-                project_root.parent().unwrap().to_str().unwrap(),
-            ],
-        );
-        assert!(config.status.success(), "{config:?}");
-        assert!(home.join("config.toml").is_file());
-
-        #[cfg(windows)]
-        let toml_root = workspace.0.to_str().unwrap().replace('\\', "/");
-        #[cfg(not(windows))]
-        let toml_root = workspace.0.to_string_lossy();
-        let routing = home.join("routing");
-        fs::create_dir(&routing).unwrap();
-        fs::write(routing.join("work.toml"), "version = 5\n").unwrap();
-        fs::write(
-            routing.join("personal.toml"),
-            format!("version = 5\n[[sections]]\nroot = {toml_root:?}\nitems = [\"{name}\"]\n"),
-        )
-        .unwrap();
-        let jump = workspace.run_binary(&binary, &[name]);
-        assert!(jump.status.success(), "{jump:?}");
-        let selected = PathBuf::from(String::from_utf8(jump.stdout).unwrap().trim_end());
-        assert_eq!(
-            fs::canonicalize(selected).unwrap(),
-            fs::canonicalize(&project_root).unwrap()
-        );
-
-        let record =
-            workspace.run_binary(&binary, &["--record-jump", project_root.to_str().unwrap()]);
-        assert!(record.status.success(), "{record:?}");
-        let effective = workspace.run_binary(&binary, &["~"]);
-        let effective = PathBuf::from(String::from_utf8(effective.stdout).unwrap().trim_end());
-        assert_eq!(
-            fs::canonicalize(effective).unwrap(),
-            fs::canonicalize(home).unwrap()
-        );
-        binaries.push(binary);
-    }
-
-    for ((home, name), binary) in homes.into_iter().zip(binaries) {
-        let list = workspace.run_binary(&binary, &["list"]);
-        assert!(list.status.success(), "{list:?}");
-        let display = String::from_utf8(list.stderr).unwrap();
-        assert!(display.contains(name), "{display}");
-        let history = fs::read_to_string(home.join("history.toml")).unwrap();
-        assert_eq!(history.matches("jumps = 1").count(), 1, "{history}");
-        assert!(history.contains(name), "{history}");
-        assert!(home.join("logs/events.jsonl").is_file());
-    }
-}
-
-#[test]
-fn navigation_cannot_request_a_recursive_scan() {
-    let workspace = Workspace::new();
-    for args in [vec!["--root", "."], vec!["list", "--root=."]] {
-        let output = workspace.run(&args);
-        assert!(!output.status.success());
-        assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("hop config --root <dir>")
-        );
     }
 }
 
@@ -257,370 +114,639 @@ fn stats_use_recorded_jumps_and_retained_search_events() {
     );
 }
 
-#[test]
-fn scopes_use_saved_membership_and_scan_reports_only() {
-    let workspace = Workspace::new();
-    let projects = workspace.0.join("projects");
-    for folder in ["dev-tools/hop", "dev-tools/services/api", "company/repo"] {
-        fs::create_dir_all(projects.join(folder).join(".git")).unwrap();
-    }
-    fs::create_dir_all(projects.join("dev-tools/services/new-component/.git")).unwrap();
-    fs::create_dir_all(projects.join("unregistered/.git")).unwrap();
+fn ok(output: std::process::Output) -> std::process::Output {
+    assert!(output.status.success(), "{output:?}");
+    output
+}
 
-    fs::create_dir_all(projects.join("dev-tools/departed")).unwrap();
+fn stdout(output: std::process::Output) -> String {
+    String::from_utf8(ok(output).stdout)
+        .unwrap()
+        .trim_end_matches(['\r', '\n'])
+        .to_owned()
+}
 
-    let config_dir = workspace.0.join(".hop");
-    fs::create_dir_all(&config_dir).unwrap();
-    let config_path = config_dir.join("config.toml");
-    let config = format!(
-        r#"version = 5
-[[sections]]
-root = {personal}
-items = ["hop", "departed"]
-[[sections]]
-root = {services}
-jump_root = true
-items = ["api"]
-[[sections]]
-root = {work}
-scope = "work"
-jump_root = true
-items = ["repo"]
-"#,
-        personal = serde_json::json!(projects.join("dev-tools")),
-        services = serde_json::json!(projects.join("dev-tools/services")),
-        work = serde_json::json!(projects.join("company")),
-    );
-    fs::write(&config_path, &config).unwrap();
+fn routes(root: &Path, scope: &str, jump_root: bool, items: &[&str]) -> String {
+    format!(
+        "[[sections]]\nscope={}\nroot={}\njump_root={jump_root}\nitems={}\n",
+        serde_json::json!(scope),
+        serde_json::json!(root),
+        serde_json::json!(items)
+    )
+}
 
-    let personal = workspace.run(&["list"]);
-    assert!(personal.status.success(), "{personal:?}");
-    assert_eq!(
-        personal.stderr,
-        workspace.run(&["list", "--scope", "personal"]).stderr
-    );
-    let personal = String::from_utf8(personal.stderr).unwrap();
-    assert!(personal.contains("Projects (personal)") && personal.contains("services"));
-    assert!(
-        !personal.contains("company")
-            && !personal.contains("new-component")
-            && !personal.contains("departed"),
-        "{personal}"
-    );
-    let unavailable_root = workspace.run(&["A0"]);
-    assert!(
-        !unavailable_root.status.success(),
-        "{unavailable_root:?}\n{personal}"
-    );
-    let selected = |args: &[&str], directory| {
-        let output = workspace.run(args);
-        assert!(output.status.success(), "{output:?}");
-        let selected_path = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(Path::new(selected_path.trim()), projects.join(directory));
-    };
-    selected(&["B0"], "dev-tools/services");
-    selected(&["A0", "--scope", "work"], "company");
-    selected(&["A1", "--scope", "work"], "company/repo");
-
-    let work = workspace.run(&["list", "--frequent", "--scope", "work"]);
-    assert!(work.status.success(), "{work:?}");
-    let listing = String::from_utf8(work.stderr).unwrap();
-    assert!(listing.contains("company") && !listing.contains("dev-tools"));
-
-    for (args, error) in [
-        (
-            &["list", "--scope"][..],
-            "--scope requires personal, work or archive",
-        ),
-        (
-            &["list", "--scope", "unknown"],
-            "--scope requires personal, work or archive",
-        ),
-        (
-            &["list", "--scope", "work", "--scope", "personal"],
-            "--scope can be specified only once",
-        ),
-        (
-            &["scan", "--scope", "work"],
-            "--scope is only supported for jumps and hop list",
-        ),
-        (&["list", "work"], "unexpected argument: work"),
-    ] {
-        let result = workspace.run(args);
-        assert!(!result.status.success());
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains(error),
-            "{result:?}"
-        );
-    }
-
-    let scan = workspace.run(&["scan", "--root", "projects"]);
-    assert!(scan.status.success() && scan.stdout.is_empty(), "{scan:?}");
-    let report = String::from_utf8(scan.stderr).unwrap();
-    assert!(report.contains("directories, 5 repositories"), "{report}");
-    assert!(
-        report.contains("1 candidates, 1 unavailable destinations"),
-        "{report}"
-    );
-    assert!(
-        report.contains("Inside ") && report.contains("new-component"),
-        "{report}"
-    );
-    assert_eq!(fs::read_to_string(&config_path).unwrap(), config);
-    assert!(workspace.run(&["config"]).status.success());
-    assert_eq!(fs::read_to_string(&config_path).unwrap(), config);
-
-    // Listing both the parent project and an inner section would split ownership.
-    let conflict = config.replace(r#"["hop", "departed"]"#, r#"["hop", "services"]"#);
-    fs::write(&config_path, conflict).unwrap();
-    let output = workspace.run(&["list", "--scope", "work"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate jump destination"));
-
-    let cross_scope = config.replace(r#"items = ["api"]"#, r#"items = []"#)
-        + &format!(
-            "\n[[sections]]\nroot = {}\nscope = \"work\"\njump_root = true\nitems = []\n",
-            serde_json::json!(projects.join("dev-tools/services/api"))
-        );
-    fs::write(&config_path, cross_scope).unwrap();
-    let output = workspace.run(&["list"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("overlap across sections"));
+fn save(home: &Path, sections: &[String]) -> PathBuf {
+    fs::create_dir_all(home).unwrap();
+    let config = home.join("config.toml");
+    fs::write(&config, format!("version = 6\n{}", sections.join("\n"))).unwrap();
+    config
 }
 
 #[test]
-fn routing_files_define_scopes_and_share_validation() {
-    let workspace = Workspace::new();
-    let config = workspace.0.join(".hop/config.toml");
-    let routing = config.with_file_name("routing");
-    fs::create_dir_all(&routing).unwrap();
-    let personal = workspace.0.join("personal");
-    let work = workspace.0.join("work");
-    fs::create_dir_all(personal.join("local/.git")).unwrap();
-    fs::create_dir_all(work.join("company/.git")).unwrap();
-    let settings = format!(
-        "version = 5\nscan_root = {}\n",
-        serde_json::json!(workspace.0)
+fn single_registry_drives_jump_lookup_json_and_index() {
+    let w = Workspace::new();
+    let home = w.0.join(".hop");
+    let p = w.0.join("personal");
+    let work = w.0.join("work");
+    for name in ["repo-10", "repo-2", "A1", "list", "12", "web/api"] {
+        fs::create_dir_all(p.join(name).join(".git")).unwrap();
+    }
+    fs::create_dir_all(work.join("api/.git")).unwrap();
+    fs::create_dir(p.join("offline")).unwrap();
+    let config = save(
+        &home,
+        &[
+            routes(&work, "work", true, &["api"]),
+            routes(
+                &p,
+                "personal",
+                false,
+                &[
+                    "repo-10", "repo-2", "A1", "list", "12", "web/api", "offline",
+                ],
+            ),
+        ],
     );
-    fs::write(&config, &settings).unwrap();
-    let section = |root: &std::path::Path, item: &str| {
-        format!(
-            "version = 5\n[[sections]]\nroot = {}\njump_root = true\nitems = [\"{item}\"]\n",
-            serde_json::json!(root)
-        )
-    };
-    let personal_file = routing.join("personal.toml");
-    let work_file = routing.join("work.toml");
-    let personal_routes = section(&personal, "local");
-    let work_routes = section(&work, "company");
-    fs::write(&personal_file, &personal_routes).unwrap();
-    let missing = workspace.run(&["list"]);
-    assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("work.toml"));
-    fs::write(&work_file, &work_routes).unwrap();
-
-    let personal_view = workspace.run(&["list"]);
-    assert!(personal_view.status.success(), "{personal_view:?}");
-    let personal_view = String::from_utf8_lossy(&personal_view.stderr);
-    assert!(personal_view.contains("local") && !personal_view.contains("company"));
-    let work_view = workspace.run(&["A0", "--scope", "work"]);
-    assert!(work_view.status.success(), "{work_view:?}");
+    let original = fs::read(&config).unwrap();
+    assert_eq!(stdout(w.run(&["a1"])), p.join("12").to_str().unwrap());
     assert_eq!(
-        String::from_utf8_lossy(&work_view.stdout).trim(),
+        stdout(w.run(&["--scope=work", "A0"])),
         work.to_str().unwrap()
     );
-    let jump = workspace.run(&["--record-jump", work.to_str().unwrap()]);
-    assert!(jump.status.success());
-    assert!(
-        String::from_utf8_lossy(&workspace.run(&["stats"]).stderr)
-            .contains("Total successful jumps: 1")
+    assert_eq!(
+        stdout(w.run(&["--scope", "work", "RePo-2"])),
+        p.join("repo-2").to_str().unwrap()
     );
-
-    let scan = workspace.run(&["scan"]);
-    assert!(scan.status.success(), "{scan:?}");
-    assert!(String::from_utf8_lossy(&scan.stderr).contains("Found 2 repositories, 0 candidates"));
-    assert!(workspace.run(&["config"]).status.success());
-    assert_eq!(fs::read_to_string(&personal_file).unwrap(), personal_routes);
-    assert_eq!(fs::read_to_string(&work_file).unwrap(), work_routes);
-    assert_eq!(fs::read_to_string(&config).unwrap(), settings);
-
-    fs::write(
-        &work_file,
-        section(&personal.join("local/nested"), "component"),
-    )
-    .unwrap();
-    let conflict = workspace.run(&["list", "--scope", "work"]);
-    assert!(!conflict.status.success());
-    assert!(String::from_utf8_lossy(&conflict.stderr).contains("overlap across sections"));
+    for name in ["A1", "12", "list"] {
+        assert_eq!(
+            stdout(w.run(&["path", name])),
+            p.join(name).to_str().unwrap()
+        );
+    }
+    assert_eq!(
+        stdout(w.run(&["path", "WEB/API"])),
+        p.join("web/api").to_str().unwrap()
+    );
+    for name in ["api", "offline", "absent"] {
+        let o = w.run(&["path", name]);
+        assert!(!o.status.success() && o.stdout.is_empty(), "{o:?}");
+    }
+    let unavailable = w.run(&["offline"]);
+    assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
+    let json = ok(w.run(&["list", "--all-scopes", "--json"]));
+    assert!(json.stderr.is_empty());
+    let entries: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(entries.len(), 9);
+    assert_eq!(
+        entries.iter().find(|e| e["name"] == "offline").unwrap()["available"],
+        false
+    );
+    assert!(entries.iter().all(|e| e.as_object().unwrap().len() == 5));
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&stdout(w.run(&[
+            "--scope=work",
+            "list",
+            "--json"
+        ])))
+        .unwrap()
+        .len(),
+        2
+    );
+    assert!(ok(w.run(&["index"])).stdout.is_empty());
+    ok(w.run(&["index"]));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(home.join("index.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o400
+        );
+    }
+    let index: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("index.json")).unwrap()).unwrap();
+    assert_eq!(index.as_object().unwrap().len(), entries.len());
+    for entry in &entries {
+        let location = &index[entry["name"].as_str().unwrap()];
+        assert_eq!(location["path"], entry["path"]);
+        assert_eq!(location["scope"], entry["scope"]);
+        assert_eq!(
+            location["jump_root"].as_bool().unwrap_or(false),
+            entry["jump_root"]
+        );
+    }
+    let list = ok(w.run(&["list"]));
+    assert!(list.stdout.is_empty());
+    let ui = String::from_utf8(list.stderr).unwrap();
+    assert!(ui.find("repo-2").unwrap() < ui.find("repo-10").unwrap());
+    assert!(!ui.contains("offline"));
+    assert_eq!(fs::read(config).unwrap(), original);
+    assert!(!home.join("history.toml").exists());
 }
 
 #[test]
-fn default_scope_changes_views_and_keeps_named_lookup_and_routing() {
-    let workspace = Workspace::new();
-    let home = workspace.0.join(".hop");
+fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
+    let w = Workspace::new();
+    let home = w.0.join(".hop");
     let routing = home.join("routing");
     fs::create_dir_all(&routing).unwrap();
-    let personal = workspace.0.join("personal");
-    let work = workspace.0.join("work");
-    fs::create_dir_all(personal.join("personal-repo/.git")).unwrap();
-    fs::create_dir_all(work.join("work-repo/.git")).unwrap();
-    for (name, root, items) in [
-        ("personal", &personal, r#"["personal-repo"]"#),
-        ("work", &work, r#"["work-repo", "unavailable"]"#),
-    ] {
-        fs::write(
-            routing.join(format!("{name}.toml")),
-            format!(
-                "version = 5\n[[sections]]\nroot = {}\njump_root = true\nitems = {items}\n",
-                serde_json::to_string(root).unwrap()
-            ),
-        )
-        .unwrap();
-    }
-
-    let run = |args: &[&str]| {
-        let output = workspace.run(args);
-        assert!(output.status.success(), "{output:?}");
-        output
-    };
-    let rows = |args: &[&str]| {
-        let output = run(args);
-        assert!(output.stdout.is_empty());
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .lines()
-            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        rows(&["scopes"]),
-        [
-            "SCOPE PROJECTS AVAILABLE DEFAULT",
-            "personal 1 1 *",
-            "work 2 1",
-            "archive 0 0"
-        ]
+    let root = w.0.join("projects");
+    let excluded = root.join("backup");
+    let settings = format!(
+        "version=5\nscan_root={}\nexcluded=[{}]\n",
+        serde_json::json!(root),
+        serde_json::json!(excluded)
     );
-    let work_routes = fs::read(routing.join("work.toml")).unwrap();
-    assert!(run(&["--set-default-scope", "work"]).stdout.is_empty());
+    fs::write(home.join("config.toml"), &settings).unwrap();
+    let history = "version=2\n[[projects]]\nname='repo'\npath='/old/repo'\njumps=19\n";
+    fs::write(home.join("history.toml"), history).unwrap();
+    let mut inputs = Vec::new();
+    for scope in ["personal", "work", "archive"] {
+        let group = root.join(scope);
+        if scope == "personal" {
+            fs::create_dir_all(group.join("repo/.git")).unwrap();
+        }
+        let source = routing.join(format!("{scope}.toml"));
+        let contents = format!(
+            "version=5\n{}",
+            routes(
+                &group,
+                "personal",
+                true,
+                if scope == "personal" {
+                    &["repo"]
+                } else {
+                    &["unavailable"]
+                }
+            )
+        );
+        fs::write(&source, &contents).unwrap();
+        inputs.push((source, contents));
+    }
+    assert!(!w.run(&["config"]).status.success());
+    let preview = ok(w.run(&["migrate"]));
+    let saved = home.join("preview.toml");
+    let write = || w.run(&["migrate", "--output", saved.to_str().unwrap()]);
+    assert!(ok(write()).stdout.is_empty());
+    assert_eq!(fs::read(&saved).unwrap(), preview.stdout);
+    assert!(!write().status.success());
+    assert!(
+        !w.run(&[
+            "migrate",
+            "--output",
+            home.join("config.toml").to_str().unwrap()
+        ])
+        .status
+        .success()
+    );
+    assert!(String::from_utf8_lossy(&preview.stderr).contains("Preview"));
+    assert_eq!(
+        fs::read_to_string(home.join("config.toml")).unwrap(),
+        settings
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("history.toml")).unwrap(),
+        history
+    );
+    for (p, s) in inputs {
+        assert_eq!(fs::read_to_string(p).unwrap(), s);
+    }
+    let parsed = hop::config::Config::parse(std::str::from_utf8(&preview.stdout).unwrap()).unwrap();
+    assert_eq!(parsed.scan_root.as_ref(), Some(&root));
+    assert_eq!(parsed.excluded, [excluded]);
+    assert_eq!(parsed.sections.len(), 3);
+    for (section, name) in parsed.sections.iter().zip(["personal", "work", "archive"]) {
+        assert_eq!(section.scope.name(), name);
+        assert!(section.jump_root);
+        assert_eq!(section.root, root.join(name));
+    }
+    fs::write(home.join("config.toml"), &preview.stdout).unwrap();
+    assert_eq!(
+        stdout(w.run(&["path", "repo"])),
+        root.join("personal/repo").to_str().unwrap()
+    );
+    assert!(
+        String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
+            .contains("Total successful jumps: 19")
+    );
+    assert!(!w.run(&["migrate"]).status.success());
+    fs::write(home.join("config.toml"), settings).unwrap();
+    fs::remove_file(routing.join("archive.toml")).unwrap();
+    assert!(w.run(&["migrate"]).status.success());
+    fs::remove_file(routing.join("work.toml")).unwrap();
+    let missing = w.run(&["migrate"]);
+    assert!(
+        !missing.status.success()
+            && missing.stdout.is_empty()
+            && String::from_utf8_lossy(&missing.stderr).contains("work.toml")
+    );
+}
+
+#[test]
+fn default_scope_and_moved_history_are_independent_of_configuration_writes() {
+    let w = Workspace::new();
+    let home = w.0.join(".hop");
+    let old = w.0.join("tools");
+    let new = w.0.join("dev-tools");
+    fs::create_dir_all(old.join("hop/.git")).unwrap();
+    let config = save(
+        &home,
+        &[routes(&old, "personal", true, &["hop", "unavailable"])],
+    );
+    let original = fs::read(&config).unwrap();
+    let scopes = String::from_utf8(ok(w.run(&["scopes"])).stderr).unwrap();
+    assert_eq!(
+        scopes
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        ["personal", "2", "1", "*"]
+    );
+    assert!(ok(w.run(&["--set-default-scope=work"])).stdout.is_empty());
+    assert_eq!(fs::read(&config).unwrap(), original);
     assert_eq!(
         fs::read_to_string(home.join("default-scope")).unwrap(),
         "work\n"
     );
-    assert_eq!(rows(&["scopes"])[2], "work 2 1 *");
-    assert!(
-        rows(&["list"])
-            .iter()
-            .any(|line| line.contains("Projects (work)"))
+    ok(w.run(&["--record-jump", old.join("hop").to_str().unwrap()]));
+    fs::rename(&old, &new).unwrap();
+    save(&home, &[routes(&new, "archive", false, &["hop"])]);
+    assert_eq!(stdout(w.run(&["hop"])), new.join("hop").to_str().unwrap());
+    assert_eq!(
+        stdout(w.run(&["--frequent", "1", "--scope", "archive"])),
+        new.join("hop").to_str().unwrap()
     );
-    assert!(
-        rows(&["list", "--frequent"])
-            .iter()
-            .any(|line| line.contains("Frequent projects (work)"))
+    assert_eq!(
+        stdout(w.run(&["1", "--scope=archive"])),
+        new.join("hop").to_str().unwrap()
     );
-
-    for (args, path) in [
-        (&["A1"][..], work.join("work-repo")),
-        (
-            &["A1", "--scope", "personal"],
-            personal.join("personal-repo"),
-        ),
-        (&["personal-repo"], personal.join("personal-repo")),
-    ] {
+    ok(w.run(&["--record-jump", new.join("hop").to_str().unwrap()]));
+    assert!(
+        String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
+            .contains(&format!("2  hop  {}", new.join("hop").display()))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
         assert_eq!(
-            String::from_utf8(run(args).stdout).unwrap().trim(),
-            path.to_str().unwrap()
+            fs::metadata(home.join("history.toml"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
         );
     }
-    for invalid in [
-        &["--set-default-scope", "other"][..],
-        &["--set-default-scope", "personal", "--scope", "work"],
-        &["scopes", "--frequent"],
-    ] {
-        assert!(!workspace.run(invalid).status.success());
-    }
-    assert_eq!(rows(&["scopes"])[2], "work 2 1 *");
-    assert_eq!(fs::read(routing.join("work.toml")).unwrap(), work_routes);
-    assert!(!home.join("config.toml").exists());
-    run(&["--set-default-scope", "personal"]);
-    assert_eq!(rows(&["scopes"])[1], "personal 1 1 *");
 }
 
 #[test]
-fn archive_scope_is_optional_and_counts_follow_a_moved_destination() {
-    let workspace = Workspace::new();
-    let routing = workspace.0.join(".hop/routing");
-    fs::create_dir_all(&routing).unwrap();
-    let old_group = workspace.0.join("tools");
-    let new_group = workspace.0.join("dev-tools");
-    let archive = workspace.0.join("archive");
-    fs::create_dir_all(old_group.join("hop/.git")).unwrap();
-    fs::create_dir_all(&archive).unwrap();
-    let personal = |root: &std::path::Path| {
-        format!(
-            "version = 5\n[[sections]]\nroot = {}\nitems = [\"hop\"]\n",
-            serde_json::json!(root)
-        )
-    };
-    fs::write(routing.join("personal.toml"), personal(&old_group)).unwrap();
-    fs::write(routing.join("work.toml"), "version = 5\n").unwrap();
-
-    // Routing written before the archive scope existed stays valid.
-    assert!(workspace.run(&["list"]).status.success());
-    let empty = workspace.run(&["list", "--scope", "archive"]);
-    assert!(!empty.status.success());
-    assert!(String::from_utf8_lossy(&empty.stderr).contains("No available archive projects"));
-
-    fs::write(
-        routing.join("archive.toml"),
-        format!(
-            "version = 5\n[[sections]]\nroot = {}\njump_root = true\nitems = []\n",
-            serde_json::json!(archive)
+fn ownership_checks_span_scopes_and_unavailable_items() {
+    let w = Workspace::new();
+    let p = w.0.join("personal");
+    let home = w.0.join(".hop");
+    for (sections, reason) in [
+        (
+            vec![routes(&p, "personal", false, &["same", "same"])],
+            "duplicate jump destination",
         ),
+        (
+            vec![
+                routes(&p, "personal", false, &[]),
+                routes(&p, "work", false, &[]),
+            ],
+            "duplicate section root",
+        ),
+        (
+            vec![
+                routes(&p, "personal", false, &["owner"]),
+                routes(&p.join("owner"), "archive", false, &["child"]),
+            ],
+            "overlap",
+        ),
+    ] {
+        save(&home, &sections);
+        let invalid = w.run(&["list", "--scope", "work"]);
+        assert!(
+            !invalid.status.success()
+                && invalid.stdout.is_empty()
+                && String::from_utf8_lossy(&invalid.stderr).contains(reason),
+            "{invalid:?}"
+        );
+    }
+    save(
+        &home,
+        &[routes(&p, "work", true, &["owner", "owner/child"])],
+    );
+    ok(w.run(&["config"]));
+    #[cfg(unix)]
+    {
+        fs::create_dir_all(p.join("dest/.git")).unwrap();
+        std::os::unix::fs::symlink(p.join("dest"), p.join("alias")).unwrap();
+        save(&home, &[routes(&p, "work", false, &["dest", "alias"])]);
+        assert!(!w.run(&["config"]).status.success());
+    }
+}
+
+#[test]
+fn home_override_precedes_markers_and_dev_falls_back_to_standalone() {
+    let w = Workspace::new();
+    let default = w.0.join(".hop");
+    let custom = w.0.join(".toolbelt/hop");
+    let binary = custom
+        .join("bin")
+        .join(format!("hop{}", std::env::consts::EXE_SUFFIX));
+    fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_hop"), &binary).unwrap();
+    // Use config (read only) to probe the dev fallback without creating either home.
+    let dev = w.run(&["config"]);
+    assert!(
+        String::from_utf8_lossy(&dev.stderr)
+            .contains(default.join("config.toml").to_str().unwrap())
+    );
+    assert!(!default.exists());
+    fs::write(custom.join(".hop-install"), "").unwrap();
+    assert_eq!(
+        fs::canonicalize(stdout(w.run_binary(&binary, &["~"]))).unwrap(),
+        fs::canonicalize(&custom).unwrap()
+    );
+    let separate = w.0.join("override");
+    fs::create_dir(&separate).unwrap();
+    let o = Command::new(&binary)
+        .arg("~")
+        .env("HOP_HOME", &separate)
+        .env("HOME", &w.0)
+        .env("USERPROFILE", &w.0)
+        .output()
+        .unwrap();
+    assert_eq!(Path::new(&stdout(o)), separate);
+    let without_profile = Command::new(&binary)
+        .arg("~")
+        .env("HOP_HOME", &separate)
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .output()
+        .unwrap();
+    assert_eq!(Path::new(&stdout(without_profile)), separate);
+}
+
+#[cfg(unix)]
+#[test]
+fn recording_uses_the_home_selected_before_changing_directory() {
+    let w = Workspace::new();
+    let home = w.0.join("relative-kit");
+    let group = w.0.join("group");
+    fs::create_dir_all(group.join("alpha/.git")).unwrap();
+    fs::create_dir_all(home.join("bin")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_hop"), home.join("bin/hop")).unwrap();
+    save(&home, &[routes(&group, "personal", false, &["alpha"])]);
+    let run = Command::new("bash")
+        .args(["-c", r#"eval "$("$BINARY" --shell-init)"; hop A1"#])
+        .current_dir(&w.0)
+        .env("HOME", &w.0)
+        .env("HOP_HOME", "relative-kit")
+        .env("BINARY", env!("CARGO_BIN_EXE_hop"))
+        .output()
+        .unwrap();
+    ok(run);
+    assert!(
+        fs::read_to_string(home.join("history.toml"))
+            .unwrap()
+            .contains("jumps = 1")
+    );
+    assert!(!group.join("alpha/relative-kit").exists());
+}
+
+#[test]
+fn scan_classifies_ownership_and_prunes_excluded_subtrees() {
+    let w = Workspace::new();
+    let p = w.0.join("projects");
+    for dir in ["owner/nested", "new", "excluded/hidden", "target/generated"] {
+        fs::create_dir_all(p.join(dir).join(".git")).unwrap();
+    }
+    let home = w.0.join(".hop");
+    let path = save(&home, &[routes(&p, "work", false, &["owner", "missing"])]);
+    fs::create_dir_all(p.join("owner/.git")).unwrap();
+    let config = fs::read_to_string(&path).unwrap().replace(
+        "version = 6",
+        &format!(
+            "version = 6\nexcluded=[{}]",
+            serde_json::json!(p.join("excluded"))
+        ),
+    );
+    fs::write(&path, &config).unwrap();
+    let o = ok(w.run(&["scan", "--root=projects"]));
+    let report = String::from_utf8(o.stderr).unwrap();
+    assert!(o.stdout.is_empty());
+    for (label, path) in [
+        ("Inside ", p.join("owner")),
+        ("Candidate: ", p.join("new")),
+        ("Unavailable: ", p.join("missing")),
+    ] {
+        assert!(
+            report.contains(&format!("{label}{}", path.display())),
+            "{report}"
+        );
+    }
+    assert!(!report.contains("hidden") && !report.contains("generated"));
+    assert_eq!(fs::read_to_string(path).unwrap(), config);
+    for args in [
+        vec!["config", "--root", "projects"],
+        vec!["--root=projects"],
+        vec!["list", "--json", "--all-scopes", "--scope=work"],
+    ] {
+        assert!(!w.run(&args).status.success());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn shell_integration_separates_machine_results_and_records_only_completed_jumps() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = Workspace::new();
+    let home = w.0.join("kit's space");
+    let bin = home.join("bin/hop");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_hop"), &bin).unwrap();
+    fs::write(home.join(".hop-install"), "").unwrap();
+    let group = w.0.join("group");
+    let project = group.join("alpha [1]");
+    fs::create_dir_all(project.join(".git")).unwrap();
+    let original = save(&home, &[routes(&group, "personal", true, &["alpha [1]"])]);
+    let initial = fs::read(&original).unwrap();
+    let bridge = ok(w.run_binary(&bin, &["--shell-init", "--install-loader"])).stdout;
+    fs::write(home.join("init.zsh"), bridge).unwrap();
+    let stub = home.join("bin/pbcopy");
+    fs::write(&stub, "#!/bin/sh\ncat > \"$HOP_TEST_COPY\"\n").unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = r#"
+        set -eu
+        . "$KIT/init.zsh"
+        . "$KIT/init.zsh"
+        case ":$PATH:" in *":$KIT/bin:"*":$KIT/bin:"*) exit 12;; esac
+        start=$PWD
+        target=$(hop path 'alpha [1]')
+        test "$PWD" = "$start"
+        test "$target" = "$DEST"
+        hop list --json
+        test "$PWD" = "$start"
+        hop list
+        if hop Z999; then exit 13; fi
+        test "$PWD" = "$start"
+        hop --copy-path A1
+        test "$(cat "$HOP_TEST_COPY")" = "$DEST"
+        hop A1
+        test "$PWD" = "$DEST"
+        hop '~'
+        test "$PWD" = "$KIT"
+    "#;
+    let mut shells = vec!["bash"];
+    if cfg!(target_os = "macos") {
+        shells.push("zsh");
+    }
+    for (i, shell) in shells.into_iter().enumerate() {
+        let output = Command::new(shell)
+            .args(["-c", script])
+            .current_dir(&w.0)
+            .env_remove("HOP_HOME")
+            .env("HOME", &w.0)
+            .env("KIT", &home)
+            .env("DEST", &project)
+            .env("NO_COLOR", "1")
+            .env("HOP_TEST_COPY", w.0.join("copied"))
+            .output()
+            .unwrap();
+        let body = ok(output);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&body.stdout).unwrap();
+        assert_eq!(rows.len(), 2);
+        let stats = ok(w.run_binary(&bin, &["stats"]));
+        assert!(
+            String::from_utf8_lossy(&stats.stderr)
+                .contains(&format!("Total successful jumps: {}", i + 1))
+        );
+    }
+    // A real repo can disappear after lookup, before the bridge validates or enters it.
+    let wrapper = home.join("bin/race");
+    fs::write(&wrapper, "#!/bin/sh\nrc=0\n\"$REAL\" \"$@\" || rc=$?\nif [ \"$rc\" = 20 ]; then mv \"$DEST\" \"$DEST.moved\"; fi\nexit \"$rc\"\n").unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let result=Command::new("bash").args(["-c",r#"eval "$("$REAL" --shell-init)"; if hop A1; then exit 14; fi; test "$PWD" = "$START""#]).current_dir(&w.0)
+        .env("HOME",&w.0).env("HOP_HOME",&home).env("HOP_SHELL_BINARY",&wrapper).env("REAL",&bin).env("DEST",&project).env("START",&w.0).output().unwrap();
+    let history = fs::read_to_string(home.join("history.toml")).unwrap();
+    assert!(
+        result.status.success() && result.stdout.is_empty(),
+        "{result:?}"
+    );
+    assert!(
+        fs::read_to_string(home.join("logs/events.jsonl"))
+            .unwrap()
+            .contains("shell_cd_failed")
+    );
+    assert!(history.contains(if cfg!(target_os = "macos") {
+        "jumps = 2"
+    } else {
+        "jumps = 1"
+    }));
+    assert_eq!(fs::read(original).unwrap(), initial);
+}
+
+#[cfg(unix)]
+#[test]
+fn release_update_uses_the_matching_asset_and_keeps_a_working_install_on_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = Workspace::new();
+    let home = w.0.join("custom kit");
+    let bin = home.join("bin/hop");
+    fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_hop"), &bin).unwrap();
+    fs::write(home.join(".hop-install"), "").unwrap();
+    let config = save(&home, &[]);
+    let config_bytes = fs::read(&config).unwrap();
+    let archive = w.0.join("release.tar.gz");
+    ok(Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(bin.parent().unwrap())
+        .arg("hop")
+        .output()
+        .unwrap());
+    let fake = w.0.join("curl");
+    fs::write(
+        &fake,
+        r#"#!/bin/sh
+set -eu
+dest=
+api=0
+for arg in "$@"; do
+    case "$arg" in *fixtureToken*) exit 65;; esac
+    if [ "$arg" = "-K" ] || [ "$arg" = "--config" ]; then api=1; fi
+done
+while [ "$#" -gt 0 ]; do
+    case "$1" in -o) dest=$2; shift 2;; *) url=$1; shift;; esac
+done
+if [ "$api" = 1 ]; then
+    read -r header
+    case "$header" in *fixtureToken*) :;; *) exit 66;; esac
+fi
+printf '%s\n' "$url" >> "$REQUESTS"
+case "$url" in
+    */releases/latest) printf '{"assets":[{"id":42,"name":"%s"}]}' "$ASSET" > "$dest";;
+    */releases/assets/42|*/latest/download/*) cp "$ARCHIVE" "$dest";;
+    *) exit 67;;
+esac
+"#,
     )
     .unwrap();
-    let archived = workspace.run(&["A0", "--scope", "archive"]);
-    assert!(archived.status.success(), "{archived:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&archived.stdout).trim(),
-        archive.to_str().unwrap()
-    );
-    let personal_view = workspace.run(&["list"]);
-    assert!(!String::from_utf8_lossy(&personal_view.stderr).contains("archive"));
-
-    let record = |path: &std::path::Path| {
-        let output = workspace.run(&["--record-jump", path.to_str().unwrap()]);
-        assert!(output.status.success(), "{output:?}");
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let os = std::env::consts::OS;
+    let arch = if std::env::consts::ARCH == "arm" {
+        "armv7"
+    } else {
+        std::env::consts::ARCH
     };
-    record(&old_group.join("hop"));
-    record(&old_group.join("hop"));
-
-    fs::rename(&old_group, &new_group).unwrap();
-    fs::write(routing.join("personal.toml"), personal(&new_group)).unwrap();
-    record(&new_group.join("hop"));
-
-    // The name resolves to the current path from any scope.
-    let by_name = workspace.run(&["hop", "--scope", "archive"]);
-    assert!(by_name.status.success(), "{by_name:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&by_name.stdout).trim(),
-        new_group.join("hop").to_str().unwrap()
-    );
-    let unknown = workspace.run(&["nothing-here"]);
-    assert!(!unknown.status.success() && unknown.stdout.is_empty());
-
-    let stats = workspace.run(&["stats"]);
-    let report = String::from_utf8_lossy(&stats.stderr);
+    let asset = format!("hop-{os}-{arch}.tar.gz");
+    let requests = w.0.join("requests");
+    let update = || {
+        Command::new(&bin)
+            .arg("update")
+            .current_dir(&w.0)
+            .env_remove("HOP_HOME")
+            .env("HOME", &w.0)
+            .env("PATH", format!("{}:/usr/bin:/bin", w.0.display()))
+            .env("ARCHIVE", &archive)
+            .env("ASSET", &asset)
+            .env("REQUESTS", &requests)
+            .output()
+            .unwrap()
+    };
+    ok(update());
     assert!(
-        report.contains(&format!("3  hop  {}", new_group.join("hop").display())),
-        "{report}"
+        fs::read_to_string(&requests)
+            .unwrap()
+            .ends_with(&format!("/{asset}\n"))
     );
-    let frequent = workspace.run(&["list", "--frequent"]);
+    fs::write(
+        home.join(".hop-install"),
+        "repository = 'example/private-hop'",
+    )
+    .unwrap();
+    let token = home.join("gh-token");
+    fs::write(&token, "fixtureToken").unwrap();
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+    ok(update());
     assert!(
-        String::from_utf8_lossy(&frequent.stderr).contains("3 jumps"),
-        "{frequent:?}"
+        fs::read_to_string(&requests)
+            .unwrap()
+            .ends_with("https://api.github.com/repos/example/private-hop/releases/assets/42\n")
     );
-    let history = fs::read_to_string(workspace.0.join(".hop/history.toml")).unwrap();
-    assert!(history.contains("version = 2"), "{history}");
-    assert_eq!(history.matches("[[projects]]").count(), 1, "{history}");
+    let loader = fs::read(home.join("init.zsh")).unwrap();
+    fs::write(&archive, "bad archive").unwrap();
+    assert!(!update().status.success());
+    ok(w.run_binary(&bin, &["config"]));
+    assert_eq!(fs::read(home.join("init.zsh")).unwrap(), loader);
+    assert_eq!(fs::read(config).unwrap(), config_bytes);
 }
