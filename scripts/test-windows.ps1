@@ -30,7 +30,6 @@ version = 6
 [[sections]]
 scope = "work"
 root = "$workToml"
-jump_root = true
 items = ["$name", "offline"]
 "@
     [IO.File]::WriteAllText($config,$content,$utf8)
@@ -43,7 +42,9 @@ items = ["$name", "offline"]
     $result = hop path $name
     if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($result) -ne $project -or (Get-Location).Path -ne $start) { throw 'Literal Unicode path lookup failed' }
     $rows = hop list --all-scopes --json | ConvertFrom-Json
-    if (@($rows).Count -ne 3 -or ($rows | Where-Object name -eq 'offline').available) { throw 'Invalid registry JSON' }
+    if (@($rows).Count -ne 2 -or ($rows | Where-Object name -eq 'offline').available) { throw 'Invalid registry JSON' }
+    hop -w 'a 0'
+    if ($LASTEXITCODE -ne 0 -or (Get-Location).Path -ne $work) { throw 'Section root jump failed' }
     hop --scope=work A1
     if ($LASTEXITCODE -ne 0 -or (Get-Location).Path -ne $project) { throw 'Shell jump failed' }
     hop $name
