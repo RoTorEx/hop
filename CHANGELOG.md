@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Restore position zero (`A0`, `B0`, `AA0`) for the root of every visible section across all scopes.
+
 ## [0.7.2] - 2026-12-03
 
 - Show numeric positions in grouped project rows, with the letter in the

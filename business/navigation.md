@@ -4,11 +4,11 @@
 
 A version 6 section has an absolute root, a list of relative descendant items, an optional `jump_root`, and a scope that defaults to Personal. The three scopes are Personal, Work and Archive. Hop validates ownership across all scopes before exposing a view. Two sections cannot share a root or a destination. A registered ancestor may contain another registered destination within its own section. Existing filesystem aliases participate in these checks.
 
-Navigation only probes saved entries. An item needs a `.git` file or directory. An enabled root shortcut needs its directory. Offline entries remain registered and participate in naming. The interactive view omits empty sections and assigns consecutive labels to the remaining ones. `hop list --json` includes offline entries and their availability.
+Navigation only probes saved paths. An item needs a `.git` file or directory. A section appears in the grouped view when it has an available item or an available registered root. Hop assigns consecutive labels to these sections. Set `jump_root = true` to register the root for literal lookup, JSON lists, and the frequent view. Offline entries remain registered and participate in naming. `hop list --json` includes offline entries and their availability.
 
 ## Choosing a destination
 
-- Section roots sort by their full paths. Items sort by relative path, with numeric runs in natural order. The first item in section A is A1. Sector labels continue through Z, AA and AB. A0 selects the enabled root without introducing a root row.
+- Section roots sort by their full paths. Items sort by relative path, with numeric runs in natural order. The first item in section A is A1. Sector labels continue through Z, AA and AB. A0 selects the directory of section A whenever that section appears in the grouped view and its root exists.
 - `hop --frequent` uses numeric positions starting at 1. All available items and enabled roots in the active scope sort by descending jumps and then by natural full path. A numeric argument is a frequent position.
 - A direct name resolves across all three scopes. The shortest distinguishing trailing path identifies duplicate folder names. Hop accepts an exact match or one unique case-insensitive match. `hop path list`, `hop path A1` and `hop path 12` treat the argument as a literal destination name.
 - `hop --scope=work` or `hop --scope work` overrides the stored default for a single invocation. `hop --set-default-scope work` writes `default-scope` in the current home. `hop scopes` marks the default and counts registered and available repository items. Root shortcuts are separate from these counts.
@@ -16,7 +16,7 @@ Navigation only probes saved entries. An item needs a `.git` file or directory. 
 
 ## Recording jumps
 
-`history.toml` version 2 stores a lifetime count for each name and its current or last known path. When two names collide, an old count follows its registered path through disambiguation. Renaming a folder starts another identity. Moving it under the same name preserves the count, including through scope changes. Hop can read version 1 path-based history and upgrades it when recording the next successful jump. Removed destinations remain visible in stats.
+`history.toml` version 2 stores a lifetime count for each name and its current or last known path. Hop uses the full path as the history name for a root without a registered destination name. When two names collide, an old count follows its registered path through disambiguation. Renaming a folder starts another identity. Moving a registered destination under the same name preserves the count, including through scope changes. Hop can read version 1 path-based history and upgrades it when recording the next successful jump. Removed destinations remain visible in stats.
 
 A shell bridge records only after entering the selected directory. Failed changes, raw binary lookups, copying a path, cancellation and jumping to the Hop home add zero to history. An exclusive file lock and an atomic replacement serialize writers. Counts saturate at the maximum unsigned 64-bit value.
 

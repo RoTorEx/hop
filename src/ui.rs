@@ -332,7 +332,6 @@ mod tests {
         };
         let sections = [Sector {
             root: &root,
-            jump_root: false,
             items: vec![&entry],
         }];
         let mut buf = Vec::new();
