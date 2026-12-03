@@ -14,7 +14,7 @@ pub fn run(args: Cli) -> Result<u8, String> {
     if args.shell_init {
         let path = match std::env::var_os("HOP_SHELL_BINARY").filter(|p| !p.is_empty()) {
             Some(binary) => PathBuf::from(binary),
-            None => Home::current(None)?.binary(),
+            None => std::env::current_exe().map_err(|e| format!("Cannot locate Hop: {e}"))?,
         };
         if !path.is_absolute() {
             return Err("Shell integration requires an absolute executable path".into());
@@ -186,11 +186,27 @@ fn active_scope(home: &Home, scope: Option<Scope>) -> Result<Scope, String> {
 }
 
 fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> {
-    let target = args.target.as_deref();
-    let numeric = target.is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()));
-    if let Some(name) = target.filter(|s| !numeric && !registry::selector_shaped(s)) {
-        return emit(registry.lookup(name)?, args);
+    // Compact selectors are reserved. A spaced argument can be a registered name.
+    let name_candidate = |input: &str| {
+        !position_shaped(input)
+            && (input.contains(char::is_whitespace) || !registry::selector_shaped(input))
+    };
+    if let Some(raw) = args.target.as_deref().filter(|s| name_candidate(s)) {
+        if let Some(path) = registry.find(raw)? {
+            return emit(path, args);
+        }
+        let trimmed = raw.trim();
+        if raw != trimmed && name_candidate(trimmed) {
+            if let Some(path) = registry.find(trimmed)? {
+                return emit(path, args);
+            }
+        }
+        if !position_shaped(trimmed) && !registry::selector_shaped(trimmed) {
+            return Err(format!("Unknown destination: {raw}"));
+        }
     }
+    let target = args.target.as_deref().map(str::trim);
+    let numeric = target.is_some_and(position_shaped);
     let scope = active_scope(home, args.scope)?;
     let color = !args.no_color && ui::color_enabled();
     let list = args.command.is_some();
@@ -243,8 +259,12 @@ fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> 
     selected.map_or(Ok(1), |p| emit(p, args))
 }
 
+fn position_shaped(target: &str) -> bool {
+    !target.is_empty() && target.bytes().all(|c| c.is_ascii_digit())
+}
+
 fn position<'a>(rows: &[(&'a Entry, u64)], target: &str) -> Result<&'a Path, &'static str> {
-    if !target.bytes().all(|c| c.is_ascii_digit()) {
+    if !position_shaped(target) {
         return Err("Expected a positive frequent position");
     }
     let i = target
@@ -268,9 +288,11 @@ fn emit(path: &Path, args: &Cli) -> Result<u8, String> {
         return Ok(0);
     }
     if !args.shell_bridge && io::stdout().is_terminal() {
+        let binary = std::env::current_exe().map_err(|e| format!("Cannot locate Hop: {e}"))?;
         eprintln!(
-            "Selected: {}\nActivate the Hop shell bridge to change this shell's directory.",
-            path.display()
+            "Selected: {}\nActivate the Hop shell bridge to change this shell's directory:\n{}",
+            path.display(),
+            shell::activation_command(&binary)
         );
         return Ok(1);
     }

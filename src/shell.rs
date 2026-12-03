@@ -3,13 +3,34 @@ use std::path::Path;
 /// Only the generated bridge requests this status. Other stdout belongs to the caller.
 pub const JUMP_STATUS: u8 = 20;
 
+fn bourne_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+fn powershell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+pub fn activation_command(binary: &Path) -> String {
+    let binary = binary.to_string_lossy();
+    if cfg!(windows) {
+        format!(
+            "& {} --shell-init | Out-String | Invoke-Expression",
+            powershell_quote(&binary)
+        )
+    } else {
+        format!(
+            r#"eval "$(command {} --shell-init)""#,
+            bourne_quote(&binary)
+        )
+    }
+}
+
 /// Loading the bridge from the active executable keeps the two compatible
 /// even if an update is interrupted between the two filesystem renames.
 pub fn loader(binary: &Path) -> String {
-    let binary = binary.to_string_lossy().replace('\'', "'\"'\"'");
-    format!(
-        "_hop_init=$(command '{binary}' --shell-init) && eval \"$_hop_init\"\nunset _hop_init\n"
-    )
+    let binary = bourne_quote(&binary.to_string_lossy());
+    format!("_hop_init=$(command {binary} --shell-init) && eval \"$_hop_init\"\nunset _hop_init\n")
 }
 
 pub fn init(binary: &Path) -> String {
@@ -26,9 +47,8 @@ pub fn init(binary: &Path) -> String {
 }
 
 fn bourne(binary: &str, dir: &str) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\"'\"'"));
-    let binary = quote(binary);
-    let dir = quote(dir);
+    let binary = bourne_quote(binary);
+    let dir = bourne_quote(dir);
     format!(
         r#"_hop_bin_dir={dir}
 case ":$PATH:" in
@@ -67,9 +87,8 @@ function hop {{
 }
 
 fn powershell(binary: &str, dir: &str) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let binary = quote(binary);
-    let dir = quote(dir);
+    let binary = powershell_quote(binary);
+    let dir = powershell_quote(dir);
     format!(
         r#"& {{
     $dir = {dir}

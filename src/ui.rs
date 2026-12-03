@@ -34,7 +34,7 @@ fn paint(color: bool, style: Style, value: impl Display) -> String {
     format!("{style}{value}{style:#}")
 }
 
-pub fn help_title(color: bool) -> String {
+pub fn version_title(color: bool) -> String {
     format!(
         "{} {}",
         paint(color, BOLD, "Hop"),
@@ -98,17 +98,16 @@ pub fn render(
             paint(color, BOLD, name),
             paint(color, GRAY, parent_location(section.root, home))
         )?;
-        let width = label.len() + section.items.len().to_string().len();
+        let width = section.items.len().to_string().len().max(2);
         for (j, entry) in section.items.iter().enumerate() {
             let item = entry
                 .path
                 .strip_prefix(section.root)
                 .expect("section descendant");
-            let selector = format!("{label}{}", j + 1);
             writeln!(
                 out,
                 "     {} {}",
-                paint(color, CYAN, format_args!("{selector:>width$})")),
+                paint(color, CYAN, format_args!("{:>width$})", j + 1)),
                 paint(color, GREEN, item.display())
             )?;
         }
@@ -347,7 +346,8 @@ mod tests {
             "\x1b[94mProjects (personal)",
             "\x1b[1mdev-tools",
             &format!("\x1b[90m(~{sep}projects{sep})"),
-            "\x1b[36mA1)",
+            "\x1b[33mA\x1b[0m.",
+            "\x1b[36m 1)\x1b[0m",
             "\x1b[32msample",
         ] {
             assert!(menu.contains(expected), "{expected:?} missing in {menu:?}");
@@ -369,6 +369,6 @@ mod tests {
         let plain = String::from_utf8(buf).unwrap();
         assert!(!plain.contains('\x1b'));
         assert!(plain.contains(&format!("A.  dev-tools (~{sep}projects{sep})")));
-        assert!(plain.contains("A1) sample"));
+        assert!(plain.lines().any(|line| line.trim_start() == "1) sample"));
     }
 }

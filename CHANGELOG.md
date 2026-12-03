@@ -4,6 +4,15 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Show numeric positions in grouped project rows, with the letter in the
+  section heading.
+- Accept spaces in grouped selectors again and trim surrounding whitespace in
+  jump arguments after trying the registered name.
+- Generate the shell bridge for the running executable and show a runnable
+  activation command when it is missing. Restore the terminal version styling.
+- Reuse an existing `~/.toolbelt/hop` on Unix when no install directory is
+  specified and `~/.hop` does not exist.
+
 ## [0.7.1] - 2026-12-02
 
 - Restore the Hop banner, colored section and project names, aligned frequent

@@ -232,6 +232,48 @@ fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
 }
 
 #[test]
+fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
+    let w = Workspace::new();
+    let group = w.0.join("group");
+    for name in ["A 2", "alpha", "omega"] {
+        fs::create_dir_all(group.join(name).join(".git")).unwrap();
+    }
+    save(
+        &w.0.join(".hop"),
+        &[routes(
+            &group,
+            "personal",
+            false,
+            &["A 1", "A 2", "alpha", "omega"],
+        )],
+    );
+    for (target, item) in [
+        ("a 3", "omega"),
+        (" A3 ", "omega"),
+        (" alpha ", "alpha"),
+        ("A 2", "A 2"),
+        ("A1", "A 2"),
+    ] {
+        assert_eq!(stdout(w.run(&[target])), group.join(item).to_str().unwrap());
+    }
+    let unavailable = w.run(&["A 1"]);
+    assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unavailable.stderr).contains("unavailable"));
+    assert!(!w.run(&["path", " alpha "]).status.success());
+}
+
+#[test]
+fn version_is_printed_on_stderr() {
+    let w = Workspace::new();
+    let version = ok(w.run(&["-v"]));
+    assert!(version.stdout.is_empty());
+    assert_eq!(
+        version.stderr,
+        format!("Hop v{}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+}
+
+#[test]
 fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
@@ -485,8 +527,6 @@ fn recording_uses_the_home_selected_before_changing_directory() {
     let home = w.0.join("relative-kit");
     let group = w.0.join("group");
     fs::create_dir_all(group.join("alpha/.git")).unwrap();
-    fs::create_dir_all(home.join("bin")).unwrap();
-    install_test_binary(&home.join("bin/hop"));
     save(&home, &[routes(&group, "personal", false, &["alpha"])]);
     let run = Command::new("bash")
         .args(["-c", r#"eval "$("$BINARY" --shell-init)"; hop A1"#])
@@ -642,22 +682,35 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
 fn release_update_uses_the_matching_asset_and_keeps_a_working_install_on_failure() {
     use std::os::unix::fs::PermissionsExt;
     let w = Workspace::new();
-    let home = w.0.join("custom kit");
+    let home = w.0.join(".toolbelt/hop");
     let bin = home.join("bin/hop");
-    fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    install_test_binary(&bin);
-    fs::write(home.join(".hop-install"), "").unwrap();
     let config = save(&home, &[]);
     let config_bytes = fs::read(&config).unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_hop"));
     let archive = w.0.join("release.tar.gz");
     ok(Command::new("tar")
         .arg("-czf")
         .arg(&archive)
         .arg("-C")
-        .arg(bin.parent().unwrap())
+        .arg(binary.parent().unwrap())
         .arg("hop")
         .output()
         .unwrap());
+    ok(Command::new("sh")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/install.sh"))
+        .args(["--no-profile", "--archive"])
+        .arg(&archive)
+        .current_dir(&w.0)
+        .env("HOME", &w.0)
+        .env_remove("HOP_INSTALL_DIR")
+        .env_remove("GH_INSTALLER_TOKEN")
+        .env_remove("HOP_REPO")
+        .env_remove("HOP_REF")
+        .output()
+        .unwrap());
+    assert!(bin.is_file());
+    assert!(!w.0.join(".hop").exists());
+    assert_eq!(fs::read(&config).unwrap(), config_bytes);
     let fake = w.0.join("curl");
     fs::write(
         &fake,
