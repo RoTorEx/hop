@@ -232,6 +232,38 @@ fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
 }
 
 #[test]
+fn zero_selects_the_visible_section_root_in_every_scope() {
+    let w = Workspace::new();
+    let personal = w.0.join("personal");
+    let work = personal.join("work");
+    let archive = personal.join("archive");
+    let sections = [
+        ("personal", &personal),
+        ("work", &work),
+        ("archive", &archive),
+    ];
+    let routes = sections.map(|(scope, root)| {
+        fs::create_dir_all(root.join("repo/.git")).unwrap();
+        format!(
+            "[[sections]]\nscope = \"{scope}\"\nroot = {}\nitems = ['repo']\n",
+            serde_json::json!(root)
+        )
+    });
+    save(&w.0.join(".hop"), &routes);
+
+    for (scope, root) in sections {
+        assert_eq!(
+            stdout(w.run(&["--scope", scope, "a0"])),
+            root.to_str().unwrap()
+        );
+        assert_eq!(
+            stdout(w.run(&["--scope", scope, "A1"])),
+            root.join("repo").to_str().unwrap()
+        );
+    }
+}
+
+#[test]
 fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
     let w = Workspace::new();
     let group = w.0.join("group");
@@ -597,10 +629,10 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
     fs::create_dir_all(bin.parent().unwrap()).unwrap();
     install_test_binary(&bin);
     fs::write(home.join(".hop-install"), "").unwrap();
-    let group = w.0.join("group");
+    let group = w.0.join("alpha [1]");
     let project = group.join("alpha [1]");
     fs::create_dir_all(project.join(".git")).unwrap();
-    let original = save(&home, &[routes(&group, "personal", true, &["alpha [1]"])]);
+    let original = save(&home, &[routes(&group, "personal", false, &["alpha [1]"])]);
     let initial = fs::read(&original).unwrap();
     let bridge = ok(w.run_binary(&bin, &["--shell-init", "--install-loader"])).stdout;
     fs::write(home.join("init.zsh"), bridge).unwrap();
@@ -621,10 +653,13 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         hop list
         if hop Z999; then exit 13; fi
         test "$PWD" = "$start"
-        hop --copy-path A1
-        test "$(cat "$HOP_TEST_COPY")" = "$DEST"
+        hop --copy-path A0
+        test "$(cat "$HOP_TEST_COPY")" = "$SECTION_ROOT"
+        test "$PWD" = "$start"
         hop A1
         test "$PWD" = "$DEST"
+        hop <<< a0
+        test "$PWD" = "$SECTION_ROOT"
         hop '~'
         test "$PWD" = "$KIT"
     "#;
@@ -639,6 +674,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
             .env_remove("HOP_HOME")
             .env("HOME", &w.0)
             .env("KIT", &home)
+            .env("SECTION_ROOT", &group)
             .env("DEST", &project)
             .env("NO_COLOR", "1")
             .env("HOP_TEST_COPY", w.0.join("copied"))
@@ -646,11 +682,16 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
             .unwrap();
         let body = ok(output);
         let rows: Vec<serde_json::Value> = serde_json::from_slice(&body.stdout).unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 1);
         let stats = ok(w.run_binary(&bin, &["stats"]));
+        let report = String::from_utf8_lossy(&stats.stderr);
         assert!(
-            String::from_utf8_lossy(&stats.stderr)
-                .contains(&format!("Total successful jumps: {}", i + 1))
+            report.contains(&format!("Total successful jumps: {}", 2 * (i + 1))),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!("{}  alpha [1]  {}", i + 1, project.display())),
+            "{report}"
         );
     }
     // A real repo can disappear after lookup, before the bridge validates or enters it.

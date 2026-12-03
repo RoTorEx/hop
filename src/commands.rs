@@ -135,12 +135,15 @@ fn scopes(registry: &Registry, default: Scope) {
 fn record(home: &Home, path: &Path) -> Result<(), String> {
     if path != home.directory && path.is_dir() {
         let config = Config::optional(&home.directory)?;
-        let registry = config.as_ref().map(Registry::new);
-        let registered = registry
+        let section_root = config
             .as_ref()
-            .is_some_and(|r| r.entries.iter().any(|e| e.path == path && e.available));
-        if registered || path.join(".git").exists() {
-            let names = registry.map(|r| r.names).unwrap_or_default();
+            .is_some_and(|config| config.sections.iter().any(|section| section.root == path));
+        if section_root || path.join(".git").exists() {
+            let names = config
+                .as_ref()
+                .map(Registry::new)
+                .map(|registry| registry.names)
+                .unwrap_or_default();
             history::record(&home.directory, &names, path)
                 .map_err(|e| format!("Cannot update jump history: {e}"))?;
             usage::event(

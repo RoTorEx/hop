@@ -8,7 +8,7 @@ use std::path::PathBuf;
     styles = ui::HELP_STYLES,
     disable_version_flag = true,
     arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
-    after_help = "Use A1 for a section item, A0 for its enabled root, a number for a frequent position, or ~ for the Hop home.")]
+    after_help = "Use A1 for a section item, A0 for its root, a number for a frequent position, or ~ for the Hop home.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Action>,

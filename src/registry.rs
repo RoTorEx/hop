@@ -46,12 +46,12 @@ pub struct Entry {
 
 pub struct Registry {
     pub entries: Vec<Entry>,
+    /// Names used for jump history, including roots selected from the grouped view.
     pub names: DestinationNames,
 }
 
 pub struct Sector<'a> {
     pub root: &'a Path,
-    pub jump_root: bool,
     pub items: Vec<&'a Entry>,
 }
 
@@ -63,7 +63,7 @@ impl Registry {
             .iter()
             .flat_map(|s| s.destinations().map(|(p, _)| p))
             .collect();
-        let names = destination_names(&paths);
+        let mut names = destination_names(&paths);
         let mut entries = Vec::with_capacity(paths.len());
         for section in sections {
             let mut destinations: Vec<_> = section.destinations().collect();
@@ -80,6 +80,10 @@ impl Registry {
                 jump_root,
                 section_root: section.root.clone(),
             }));
+            // Use the full path for roots without a registered destination name.
+            names
+                .entry(section.root.clone())
+                .or_insert_with(|| section.root.display().to_string());
         }
         Self { entries, names }
     }
@@ -146,15 +150,15 @@ impl Registry {
             if sectors.last().is_none_or(|s| s.root != entry.section_root) {
                 sectors.push(Sector {
                     root: &entry.section_root,
-                    jump_root: false,
                     items: Vec::new(),
                 });
             }
-            let sector = sectors.last_mut().expect("current section");
-            if entry.jump_root {
-                sector.jump_root = true;
-            } else {
-                sector.items.push(entry);
+            if !entry.jump_root {
+                sectors
+                    .last_mut()
+                    .expect("current section")
+                    .items
+                    .push(entry);
             }
         }
         sectors
@@ -190,8 +194,8 @@ pub fn select<'a>(sectors: &[Sector<'a>], input: &str) -> Result<&'a Path, &'sta
             .get(i)
             .map(|p| p.path.as_path())
             .ok_or("No such project"),
-        None if sector.jump_root => Ok(sector.root),
-        None => Err("No jump configured for this section root"),
+        None if sector.root.is_dir() => Ok(sector.root),
+        None => Err("Section root is unavailable"),
     }
 }
 

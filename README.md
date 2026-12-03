@@ -28,7 +28,7 @@ The runtime chooses `HOP_HOME` first, then the running executable's own home if 
 
 ## Registry
 
-Edit `config.toml` in the active home. Use absolute roots and relative items. A registered item needs a `.git` file or directory to be available. A root with `jump_root = true` only needs its directory.
+Edit `config.toml` in the active home. Use absolute roots and relative items. A registered item needs a `.git` file or directory to be available. Set `jump_root = true` to register a root directory for name lookup, JSON lists, and frequent jumps.
 
 ```toml
 version = 6
@@ -65,7 +65,7 @@ Review the scan settings, section roots, scopes, items and root shortcuts. When 
 | Command | Result |
 | --- | --- |
 | `hop` / `hop list` | Select interactively or preview the current scope |
-| `hop A1` / `hop a0` | Enter the first item or the enabled root in section A |
+| `hop A1` / `hop a0` | Enter the first item or the root of visible section A |
 | `hop repo-name` / `hop company/api` | Jump by name across scopes or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
 | `hop scopes` / `hop --set-default-scope work` | Inspect counts or choose the saved scope |
