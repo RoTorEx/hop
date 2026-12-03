@@ -4,6 +4,9 @@ set -eu
 repo="RoTorEx/hop"
 ref="main"
 install_dir="${HOP_INSTALL_DIR:-${HOME:-}/.hop}"
+if [ -z "${HOP_INSTALL_DIR:-}" ] && [ ! -e "$install_dir" ] && [ -d "${HOME:-}/.toolbelt/hop" ]; then
+    install_dir="${HOME:-}/.toolbelt/hop"
+fi
 update_profile=1
 source_dir=""
 release_archive=""
@@ -27,7 +30,8 @@ The installer builds with Cargo, installs the binary under bin/, writes the
 shell bridge, and adds one source line to the active bash/zsh profile.
 
 Use --source to build from an existing local checkout or --archive to install
-a matching GitHub release tarball without Cargo. Use --dir for any custom home.
+a matching GitHub release tarball without Cargo. An existing ~/.toolbelt/hop
+home is reused when ~/.hop does not exist and no directory was specified.
 USAGE
 }
 

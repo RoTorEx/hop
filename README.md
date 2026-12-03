@@ -18,7 +18,7 @@ A fresh Unix install creates `~/.hop/bin/hop`, `~/.hop/config.toml`, and `~/.hop
 source "$HOME/.hop/init.zsh"
 ```
 
-For a custom self-contained install, pass `--dir` or set `HOP_INSTALL_DIR`. The command-line option takes precedence. The installer marks the chosen directory with `.hop-install`. A toolbelt directory uses the same mechanism as any other custom installation.
+For a custom self-contained install, pass `--dir` or set `HOP_INSTALL_DIR`. The command-line option takes precedence. When neither is supplied and `~/.hop` does not exist, the installer reuses an existing `~/.toolbelt/hop`. The installer marks the chosen directory with `.hop-install`.
 
 ```bash
 ./scripts/install.sh --source "$PWD" --dir "$HOME/.toolbelt/hop"
@@ -75,7 +75,7 @@ Review the scan settings, section roots, scopes, items and root shortcuts. When 
 | `hop --copy-path A1` | Copy a destination with the platform clipboard utility |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
-Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
+The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
 
 ## Scripts and agents
 

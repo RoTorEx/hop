@@ -91,6 +91,11 @@ impl Registry {
     }
 
     pub fn lookup(&self, name: &str) -> Result<&Path, String> {
+        self.find(name)?
+            .ok_or_else(|| format!("Unknown destination: {name}"))
+    }
+
+    pub(crate) fn find(&self, name: &str) -> Result<Option<&Path>, String> {
         let exact = self.entries.iter().find(|e| e.name == name);
         let entry = if let Some(entry) = exact {
             entry
@@ -114,16 +119,18 @@ impl Registry {
                         })
                         .map(|e| e.name.as_str())
                         .collect::<Vec<_>>();
-                    return Err(if alternatives.is_empty() {
-                        format!("Unknown destination: {name}")
-                    } else {
-                        format!("Ambiguous destination {name}: {}", alternatives.join(", "))
-                    });
+                    if alternatives.is_empty() {
+                        return Ok(None);
+                    }
+                    return Err(format!(
+                        "Ambiguous destination {name}: {}",
+                        alternatives.join(", ")
+                    ));
                 }
             }
         };
         if entry.available {
-            Ok(&entry.path)
+            Ok(Some(&entry.path))
         } else {
             Err(format!(
                 "{} is registered but unavailable: {}",
@@ -155,23 +162,26 @@ impl Registry {
 }
 
 pub fn selector_shaped(target: &str) -> bool {
-    let label = target.trim_end_matches(|c: char| c.is_ascii_digit());
+    let prefix = target.trim_end_matches(|c: char| c.is_ascii_digit());
+    let label = prefix.trim_end();
     !label.is_empty()
-        && label.len() < target.len()
+        && prefix.len() < target.len()
         && label.bytes().all(|c| c.is_ascii_alphabetic())
 }
 
 pub fn select<'a>(sectors: &[Sector<'a>], input: &str) -> Result<&'a Path, &'static str> {
+    let input = input.trim();
     let split = input
         .find(|c: char| !c.is_ascii_alphabetic())
         .ok_or("Expected a selector such as A1")?;
     let sector = index_for_label(&input[..split])
         .and_then(|i| sectors.get(i))
         .ok_or("No such sector")?;
-    if !input[split..].bytes().all(|c| c.is_ascii_digit()) {
+    let position = input[split..].trim_start();
+    if !position.bytes().all(|c| c.is_ascii_digit()) {
         return Err("Expected a selector such as A1");
     }
-    let position = input[split..]
+    let position = position
         .parse::<usize>()
         .map_err(|_| "Expected a selector such as A1")?;
     match position.checked_sub(1) {

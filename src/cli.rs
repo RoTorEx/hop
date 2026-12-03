@@ -86,8 +86,13 @@ impl Cli {
                 .skip(1)
                 .take_while(|arg| arg != "--")
                 .any(|arg| arg == "--no-color");
-        if error.kind() == clap::error::ErrorKind::DisplayHelp {
-            eprintln!("{}\n", ui::help_title(color));
+        match error.kind() {
+            clap::error::ErrorKind::DisplayHelp => eprintln!("{}\n", ui::version_title(color)),
+            clap::error::ErrorKind::DisplayVersion => {
+                eprintln!("{}", ui::version_title(color));
+                return;
+            }
+            _ => {}
         }
         if color {
             eprint!("{}", error.render().ansi());
