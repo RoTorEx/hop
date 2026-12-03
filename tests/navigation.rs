@@ -670,7 +670,10 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         hop --copy-path A0
         test "$(cat "$HOP_TEST_COPY")" = "$SECTION_ROOT"
         test "$PWD" = "$start"
-        hop A1
+        hop -c a1
+        test "$(cat "$HOP_TEST_COPY")" = "$DEST"
+        test "$PWD" = "$start"
+        hop a1
         test "$PWD" = "$DEST"
         hop <<< a0
         test "$PWD" = "$SECTION_ROOT"

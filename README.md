@@ -73,7 +73,7 @@ Review the scan settings, section roots, scopes, items and root shortcuts. When 
 | `hop list --scope=archive` | Preview a different scope |
 | `hop --frequent` / `hop 1` | Choose by frequency or enter the highest-ranked destination |
 | `hop list --frequent` | Preview ranked destinations |
-| `hop --copy-path A1` | Copy a destination with the platform clipboard utility |
+| `hop -c A1` / `hop --copy-path A1` | Copy a destination with the platform clipboard utility |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
 The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.

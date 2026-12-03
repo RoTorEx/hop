@@ -30,7 +30,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub frequent: bool,
     /// Copy the selected path to the system clipboard
-    #[arg(long)]
+    #[arg(short = 'c', long)]
     pub copy_path: bool,
     /// Store the default scope in the current Hop home
     #[arg(long, group = "operation", conflicts_with = "target")]
