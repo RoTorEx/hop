@@ -16,7 +16,16 @@ pub struct Cli {
     pub target: Option<String>,
     /// Override the saved scope for this jump or list
     #[arg(long, global = true)]
-    pub scope: Option<Scope>,
+    scope: Option<Scope>,
+    /// Use the personal scope for this jump or list
+    #[arg(short = 'p', global = true)]
+    personal: bool,
+    /// Use the work scope for this jump or list
+    #[arg(short = 'w', global = true)]
+    work: bool,
+    /// Use the archive scope for this jump or list
+    #[arg(short = 'a', global = true)]
+    archive: bool,
     /// Rank available destinations by successful jumps
     #[arg(long, global = true)]
     pub frequent: bool,
@@ -101,7 +110,7 @@ impl Cli {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<Option<Scope>, String> {
         let operation = self.shell_init
             || self.record_jump_failed
             || self.record_jump.is_some()
@@ -112,15 +121,39 @@ impl Cli {
         if operation && self.copy_path {
             return Err("--copy-path requires a jump".into());
         }
-        if (self.scope.is_some() || self.frequent)
+        // Global arguments can appear on either side of a subcommand.
+        let mut scopes = [
+            self.scope,
+            self.personal.then_some(Scope::Personal),
+            self.work.then_some(Scope::Work),
+            self.archive.then_some(Scope::Archive),
+        ]
+        .into_iter()
+        .flatten();
+        let scope = scopes.next();
+        if scopes.next().is_some() {
+            return Err("Choose one scope with --scope, -p, -w, or -a".into());
+        }
+        if scope.is_some()
+            && matches!(
+                self.command,
+                Some(Action::List {
+                    all_scopes: true,
+                    ..
+                })
+            )
+        {
+            return Err("Choose either --all-scopes or a single scope".into());
+        }
+        if (scope.is_some() || self.frequent)
             && (operation || !matches!(self.command, None | Some(Action::List { .. })))
         {
-            return Err("--scope and --frequent apply to jumps and lists".into());
+            return Err("Scope selection and --frequent apply to jumps and lists".into());
         }
         if self.frequent && matches!(self.command, Some(Action::List { json: true, .. })) {
             return Err("--frequent applies to human lists".into());
         }
-        Ok(())
+        Ok(scope)
     }
 }
 
@@ -152,7 +185,27 @@ mod tests {
             vec!["hop", "--scope=work", "list"],
             vec!["hop", "list", "--scope", "work"],
         ] {
-            assert_eq!(Cli::try_parse_from(args).unwrap().scope, Some(Scope::Work));
+            assert_eq!(
+                Cli::try_parse_from(args).unwrap().validate().unwrap(),
+                Some(Scope::Work)
+            );
+        }
+    }
+
+    #[test]
+    fn scope_flags_conflict_with_other_scope_choices() {
+        let conflicts: &[&[&str]] = &[
+            &["hop", "-w", "-p"],
+            &["hop", "-p", "--scope", "work"],
+            &["hop", "-w", "list", "-a"],
+            &["hop", "-w", "list", "--json", "--all-scopes"],
+            &["hop", "list", "--json", "--all-scopes", "-w"],
+        ];
+        for &args in conflicts {
+            assert!(
+                Cli::try_parse_from(args).unwrap().validate().is_err(),
+                "{args:?}"
+            );
         }
     }
 }
