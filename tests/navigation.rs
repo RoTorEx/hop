@@ -251,16 +251,30 @@ fn zero_selects_the_visible_section_root_in_every_scope() {
     });
     save(&w.0.join(".hop"), &routes);
 
-    for (scope, root) in sections {
+    for ((scope, root), short) in sections.into_iter().zip(["-p", "-w", "-a"]) {
         assert_eq!(
             stdout(w.run(&["--scope", scope, "a0"])),
             root.to_str().unwrap()
         );
+        assert_eq!(stdout(w.run(&[short, "a0"])), root.to_str().unwrap());
         assert_eq!(
             stdout(w.run(&["--scope", scope, "A1"])),
             root.join("repo").to_str().unwrap()
         );
+        assert_eq!(
+            stdout(w.run(&[short, "1"])),
+            root.join("repo").to_str().unwrap()
+        );
+        assert_eq!(
+            stdout(w.run(&["list", "--json", short])),
+            stdout(w.run(&["--scope", scope, "list", "--json"]))
+        );
     }
+    assert_eq!(
+        stdout(w.run(&["1"])),
+        personal.join("repo").to_str().unwrap()
+    );
+    assert!(!w.0.join(".hop/default-scope").exists());
 }
 
 #[test]

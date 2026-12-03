@@ -69,6 +69,7 @@ Review the scan settings, section roots, scopes, items and root shortcuts. When 
 | `hop repo-name` / `hop company/api` | Jump by name across scopes or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
 | `hop scopes` / `hop --set-default-scope work` | Inspect counts or choose the saved scope |
+| `hop -p` / `hop -w` / `hop -a` | Choose from Personal, Work, or Archive for this invocation |
 | `hop list --scope=archive` | Preview a different scope |
 | `hop --frequent` / `hop 1` | Choose by frequency or enter the highest-ranked destination |
 | `hop list --frequent` | Preview ranked destinations |

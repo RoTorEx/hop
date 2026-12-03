@@ -10,7 +10,7 @@ use crate::{scan, shell, ui, update, usage};
 use serde_json::json;
 
 pub fn run(args: Cli) -> Result<u8, String> {
-    args.validate()?;
+    let scope_override = args.validate()?;
     if args.shell_init {
         let path = match std::env::var_os("HOP_SHELL_BINARY").filter(|p| !p.is_empty()) {
             Some(binary) => PathBuf::from(binary),
@@ -95,7 +95,7 @@ pub fn run(args: Cli) -> Result<u8, String> {
             let scope = if *all_scopes {
                 None
             } else {
-                Some(active_scope(&home, args.scope)?)
+                Some(active_scope(&home, scope_override)?)
             };
             let registry = registry()?;
             let entries: Vec<_> = registry.in_scope(scope).collect();
@@ -104,7 +104,7 @@ pub fn run(args: Cli) -> Result<u8, String> {
             writeln!(out).map_err(|e| e.to_string())?;
         }
         None | Some(Action::List { json: false, .. }) => {
-            return navigate(&home, &registry()?, &args);
+            return navigate(&home, &registry()?, &args, scope_override);
         }
     }
     Ok(0)
@@ -188,7 +188,12 @@ fn active_scope(home: &Home, scope: Option<Scope>) -> Result<Scope, String> {
     scope.map_or_else(|| home.default_scope(), Ok)
 }
 
-fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> {
+fn navigate(
+    home: &Home,
+    registry: &Registry,
+    args: &Cli,
+    scope_override: Option<Scope>,
+) -> Result<u8, String> {
     // Compact selectors are reserved. A spaced argument can be a registered name.
     let name_candidate = |input: &str| {
         !position_shaped(input)
@@ -210,7 +215,7 @@ fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> 
     }
     let target = args.target.as_deref().map(str::trim);
     let numeric = target.is_some_and(position_shaped);
-    let scope = active_scope(home, args.scope)?;
+    let scope = active_scope(home, scope_override)?;
     let color = !args.no_color && ui::color_enabled();
     let list = args.command.is_some();
     let selected = if args.frequent || numeric {
