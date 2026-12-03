@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-03
+
 - Add `-p`, `-w`, and `-a` as shortcuts for the Personal, Work, and Archive scopes.
 - Add `-c` as a shortcut for `--copy-path`.
 
