@@ -6,6 +6,13 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(unix)]
+#[path = "navigation/release.rs"]
+mod release;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "navigation/terminal.rs"]
+mod terminal;
+
 struct Workspace(PathBuf);
 
 impl Workspace {
@@ -30,16 +37,20 @@ impl Workspace {
         self.run_binary(Path::new(env!("CARGO_BIN_EXE_hop")), args)
     }
 
-    fn run_binary(&self, binary: &Path, args: &[&str]) -> std::process::Output {
-        Command::new(binary)
-            .args(args)
+    fn command(&self, binary: &Path) -> Command {
+        let mut command = Command::new(binary);
+        command
             .current_dir(&self.0)
             .env("HOME", &self.0)
             .env("USERPROFILE", &self.0)
             .env_remove("HOP_HOME")
-            .env("NO_COLOR", "1")
-            .output()
-            .unwrap()
+            .env_remove("HOP_SHELL_BINARY")
+            .env("NO_COLOR", "1");
+        command
+    }
+
+    fn run_binary(&self, binary: &Path, args: &[&str]) -> std::process::Output {
+        self.command(binary).args(args).output().unwrap()
     }
 }
 
@@ -275,6 +286,38 @@ fn zero_selects_the_visible_section_root_in_every_scope() {
         personal.join("repo").to_str().unwrap()
     );
     assert!(!w.0.join(".hop/default-scope").exists());
+}
+
+#[test]
+fn root_selectors_follow_visible_section_labels_past_z() {
+    let w = Workspace::new();
+    let offline = w.0.join("section-00");
+    let mut sections = vec![routes(&offline, "personal", true, &["offline"])];
+    for index in 1..=27 {
+        let root = w.0.join(format!("section-{index:02}"));
+        if index == 2 {
+            fs::create_dir(&root).unwrap();
+            sections.push(routes(&root, "personal", true, &[]));
+        } else {
+            fs::create_dir_all(root.join("repo/.git")).unwrap();
+            sections.push(routes(&root, "personal", false, &["repo"]));
+        }
+    }
+    save(&w.0.join(".hop"), &sections);
+
+    let listing = String::from_utf8(ok(w.run(&["list"])).stderr).unwrap();
+    assert!(!listing.contains("section-00"), "{listing}");
+    for (heading, selector, index) in [("B", "b0", 2), ("AA", " aA 0 ", 27)] {
+        let section = format!("section-{index:02}");
+        assert!(
+            listing.contains(&format!("{heading}.  {section} (")),
+            "{listing}"
+        );
+        assert_eq!(Path::new(&stdout(w.run(&[selector]))), w.0.join(section));
+    }
+    let missing = w.run(&["AB0"]);
+    assert!(!missing.status.success() && missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("No such sector"));
 }
 
 #[test]
@@ -645,8 +688,17 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
     fs::write(home.join(".hop-install"), "").unwrap();
     let group = w.0.join("alpha [1]");
     let project = group.join("alpha [1]");
+    let work = w.0.join("work");
+    let work_project = work.join("repo");
     fs::create_dir_all(project.join(".git")).unwrap();
-    let original = save(&home, &[routes(&group, "personal", false, &["alpha [1]"])]);
+    fs::create_dir_all(work_project.join(".git")).unwrap();
+    let original = save(
+        &home,
+        &[
+            routes(&group, "personal", false, &["alpha [1]"]),
+            routes(&work, "work", false, &["repo"]),
+        ],
+    );
     let initial = fs::read(&original).unwrap();
     let bridge = ok(w.run_binary(&bin, &["--shell-init", "--install-loader"])).stdout;
     fs::write(home.join("init.zsh"), bridge).unwrap();
@@ -673,6 +725,9 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         hop -c a1
         test "$(cat "$HOP_TEST_COPY")" = "$DEST"
         test "$PWD" = "$start"
+        hop -w -c a1
+        test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
+        test "$PWD" = "$start"
         hop a1
         test "$PWD" = "$DEST"
         hop <<< a0
@@ -693,6 +748,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
             .env("KIT", &home)
             .env("SECTION_ROOT", &group)
             .env("DEST", &project)
+            .env("WORK_DEST", &work_project)
             .env("NO_COLOR", "1")
             .env("HOP_TEST_COPY", w.0.join("copied"))
             .output()

@@ -222,6 +222,7 @@ dependencies = [
  "clap",
  "crossterm",
  "fs2",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
