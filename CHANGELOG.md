@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-03
+
 - Show numeric positions in grouped project rows, with the letter in the
   section heading.
 - Accept spaces in grouped selectors again and trim surrounding whitespace in
