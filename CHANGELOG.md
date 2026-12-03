@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-03
+
 - Restore position zero (`A0`, `B0`, `AA0`) for the root of every visible section across all scopes.
 
 ## [0.7.2] - 2026-12-03
