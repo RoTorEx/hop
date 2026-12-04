@@ -294,6 +294,11 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
             Path::new(&stdout(w.run(&[&format!("{number}A1")]))),
             expected
         );
+        let selection = ok(w.run_with_input(&[number], "A1\n"));
+        let menu = String::from_utf8_lossy(&selection.stderr);
+        assert!(menu.contains(&format!("Projects ({domain})")), "{menu}");
+        assert!(!menu.contains("choose domain"), "{menu}");
+        assert_eq!(Path::new(&stdout(selection)), expected);
         let list = stdout(w.run(&["list", domain, "--json"]));
         assert_eq!(list, stdout(w.run(&["list", number, "--json"])));
         let rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
@@ -301,7 +306,9 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
         assert_eq!(rows[0]["path"], serde_json::json!(expected));
         assert_eq!(rows[0]["scope"], scope);
     }
-    assert_eq!(Path::new(&stdout(w.run(&["1"]))), personal.join("repo"));
+    let invalid = w.run(&["5"]);
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("Expected a domain number"));
     assert_eq!(
         Path::new(&stdout(w.run_with_input(&[], "2\na1\n"))),
         work.join("repo")
@@ -380,7 +387,7 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
     )
     .unwrap();
 
-    let selection = ok(w.run_with_input(&["-f"], "2A2\n"));
+    let selection = ok(w.run_with_input(&["-s"], "2A2\n"));
     let menu = String::from_utf8_lossy(&selection.stderr);
     for code in ["1A2", "2A2", "4A0", "4A1"] {
         assert!(menu.contains(code), "Missing {code} in {menu}");
@@ -389,22 +396,30 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
         assert!(!menu.contains(name), "Unexpected {name} in {menu}");
     }
     assert_eq!(Path::new(&stdout(selection)), work.join("marked"));
+    let selection = ok(w.run_with_input(&["-s", "2"], "4A0\n2A2\n"));
+    let menu = String::from_utf8_lossy(&selection.stderr);
+    assert!(menu.contains("Favourite projects (work)"), "{menu}");
+    assert!(
+        menu.contains("Choose a favourite from this domain"),
+        "{menu}"
+    );
+    assert_eq!(Path::new(&stdout(selection)), work.join("marked"));
     assert_eq!(
-        Path::new(&stdout(w.run(&["-f", "2a2"]))),
+        Path::new(&stdout(w.run(&["--favourites", "2a2"]))),
         work.join("marked")
     );
-    assert_eq!(Path::new(&stdout(w.run(&["-f", "4a0"]))), work);
-    let unmarked = w.run(&["-f", "2A1"]);
+    assert_eq!(Path::new(&stdout(w.run(&["-s", "4a0"]))), work);
+    let unmarked = w.run(&["-s", "2A1"]);
     assert!(
         !unmarked.status.success() && unmarked.stdout.is_empty(),
         "{unmarked:?}"
     );
     assert_eq!(
-        Path::new(&stdout(w.run(&["-f", "--frequent", "1"]))),
+        Path::new(&stdout(w.run(&["-f", "-s", "1"]))),
         work.join("retired")
     );
     assert_eq!(
-        Path::new(&stdout(w.run_with_input(&["-f", "--frequent"], "2\n"))),
+        Path::new(&stdout(w.run_with_input(&["-s", "--frequent"], "2\n"))),
         work.join("marked")
     );
     assert_eq!(
@@ -652,7 +667,13 @@ fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
         stdout(w.run(&["--frequent", "1"])),
         new.join("hop").to_str().unwrap()
     );
-    assert_eq!(stdout(w.run(&["1"])), new.join("hop").to_str().unwrap());
+    assert_eq!(
+        stdout(w.run(&["-f", "1"])),
+        new.join("hop").to_str().unwrap()
+    );
+    let empty_domain = w.run(&["1"]);
+    assert!(!empty_domain.status.success() && empty_domain.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&empty_domain.stderr).contains("No available destinations"));
     fs::write(home.join("default-scope"), "archive\n").unwrap();
     let old_default = w.run(&["A1"]);
     assert!(!old_default.status.success() && old_default.stdout.is_empty());

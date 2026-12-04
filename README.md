@@ -72,15 +72,18 @@ The domain numbers are fixed. `1` is Personal, `2` is Work, `3` is Personal Arch
 | Command | Result |
 | --- | --- |
 | `hop` | Choose a domain, then enter a group and position such as `A1` |
+| `hop 1` | Open the Personal groups and choose a destination |
 | `hop 2A1` / `hop 2A0` | Enter the first item or the root of group A in Work |
 | `hop A1` / `hop A0` | Enter the item or group root in the default domain |
 | `hop repo-name` / `hop company/api` | Jump by name across domains or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
 | `hop domains` / `hop --set-default-domain work` | Inspect domain counts or choose the default |
 | `hop list work` | Preview Work |
-| `hop -f` / `hop --favourites` | Select from favourites using their domain codes |
-| `hop --frequent` / `hop 1` | Choose a domain and rank by jumps, or jump to the highest-ranked item in the default domain |
-| `hop -f --frequent` | Rank favourites from all four domains by jumps |
+| `hop -s` / `hop --favourites` | Select from favourites using their domain codes |
+| `hop -s 2` | Select from Work favourites |
+| `hop -f` / `hop --frequent` | Choose a domain and rank its destinations by jumps |
+| `hop -f 1` | Jump to the highest-ranked destination in the default domain |
+| `hop -f -s` | Rank favourites from all four domains by jumps |
 | `hop -c 2A1` / `hop --copy-path 2A1` | Copy the first Work path in group A |
 | `hop stats` | Show lifetime counts and interactive search durations |
 

@@ -14,16 +14,16 @@ Each destination belongs to one section. Registered ancestors and descendants mu
 
 ## Navigation
 
-- `hop` opens the domain picker. The fixed numbers are `1` for Personal, `2` for Work, `3` for Personal Archive, and `4` for Work Archive. The selected domain shows its groups and destinations.
+- `hop` opens the domain picker. The fixed numbers are `1` for Personal, `2` for Work, `3` for Personal Archive, and `4` for Work Archive. `hop 1` opens the groups and destinations in Personal directly.
 - A direct code combines the domain, group, and position. `hop 2A1` jumps to the first item in Work group A, and `hop 2A0` jumps to that group's root. `hop A1` uses the default domain.
-- `-f` shows available favourites with their ordinary destination codes. `--frequent` ranks available destinations by completed jumps and can rank just the favourites when used with `-f`.
+- `-s` (`--favourites`) shows available favourites with their ordinary destination codes. `-f` (`--frequent`) ranks destinations by completed jumps. Use both flags to rank favourites and `hop -f 1` to jump to the highest-ranked project in the default domain.
 - A destination name is shared across domains. When projects share a folder name, Hop uses distinguishing trailing folders. Moving a project while retaining its name preserves its count.
 - `hop -c A1` and `hop -c 2A1` copy the selected path. The shell bridge records a jump after it enters an item or group root. Copying, cancellation, and the Hop home shortcut leave jump counts intact.
 
 ## Scripts and agents
 
 - Use `hop path <name>` when the caller needs one path. It treats the name literally, including command names and selectors. Success writes one absolute path to stdout. Unknown, ambiguous, and unavailable names return a nonzero status with empty stdout.
-- Use a filtered JSON list when the caller needs several destinations with their availability. `hop list work-archive --json` shows archived Work entries, and `hop -f list --json` shows favourites. `hop list --all-domains --json` returns the full registry.
+- Use a filtered JSON list when the caller needs several destinations with their availability. `hop list work-archive --json` shows archived Work entries, and `hop list --favourites --json` shows favourites. `hop list --all-domains --json` returns the full registry.
 - JSON rows expose `name`, `path`, `scope`, `available`, and `jump_root`. For archived entries, `scope` is `archive`. Hop reads the flags internally and applies them when selecting a view. Human lists use stderr. File-only clients can read `config.toml` directly.
 
 ## Installation and data
