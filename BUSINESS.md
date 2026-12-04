@@ -6,7 +6,7 @@ Hop lets people jump to project directories by name or short code in bash, zsh, 
 
 The user owns one version 6 `config.toml` in the active Hop home. `hop init` creates a commented example when the config path is absent. Sections group absolute roots and relative item paths. The section scope records Personal or Work ownership. Archive status and favourite status are independent flags on each destination.
 
-Use a path string for an unmarked item. Use an inline record with `path` and the flags set to `true` for a marked item. Omitted `is_archived` and `is_starred` fields default to `false`. A section can set the same flags for its registered root when `jump_root = true`. Existing configs can use `is_favourite` as an alias for `is_starred`.
+Use a path string for an unmarked item. Use an inline record with `path` and the flags set to `true` for a marked item. Omitted `is_archived` and `is_starred` fields default to `false`. A section can set the same flags for its registered root when `jump_root = true`.
 
 An item is available when its directory contains a `.git` file or directory. A registered root is available when its directory exists. An unavailable entry keeps its name and membership.
 

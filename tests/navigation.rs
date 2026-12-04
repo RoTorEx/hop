@@ -364,7 +364,7 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
                         "alpha",
                         {path = "marked", is_starred = true},
                         {path = "offline", is_starred = true},
-                        {path = "retired", is_archived = true, is_favourite = true},
+                        {path = "retired", is_archived = true, is_starred = true},
                     ]"#,
                 )
             ),
