@@ -957,6 +957,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
 #[cfg(unix)]
 #[test]
 fn release_update_uses_the_matching_asset_and_keeps_a_working_install_on_failure() {
+    use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;
     let w = Workspace::new();
     let home = w.0.join(".toolbelt/hop");
@@ -1008,8 +1009,10 @@ if [ "$api" = 1 ]; then
 fi
 printf '%s\n' "$url" >> "$REQUESTS"
 case "$url" in
-    */releases/latest) printf '{"assets":[{"id":42,"name":"%s"}]}' "$ASSET" > "$dest";;
-    */releases/assets/42|*/latest/download/*) cp "$ARCHIVE" "$dest";;
+    */releases/latest)
+        printf '{"tag_name":"%s","prerelease":false,"assets":[{"id":42,"name":"%s","digest":"sha256:%s"}]}' \
+            "$RELEASE_TAG" "$ASSET" "$DIGEST" > "$dest";;
+    */releases/assets/42|*/releases/download/*) cp "$ARCHIVE" "$dest";;
     *) exit 67;;
 esac
 "#,
@@ -1023,6 +1026,8 @@ esac
         std::env::consts::ARCH
     };
     let asset = format!("hop-{os}-{arch}.tar.gz");
+    let tag = concat!("v", env!("CARGO_PKG_VERSION"));
+    let digest = format!("{:x}", Sha256::digest(fs::read(&archive).unwrap()));
     let requests = w.0.join("requests");
     let update = || {
         Command::new(&bin)
@@ -1033,6 +1038,8 @@ esac
             .env("PATH", format!("{}:/usr/bin:/bin", w.0.display()))
             .env("ARCHIVE", &archive)
             .env("ASSET", &asset)
+            .env("RELEASE_TAG", tag)
+            .env("DIGEST", &digest)
             .env("REQUESTS", &requests)
             .output()
             .unwrap()
@@ -1041,7 +1048,7 @@ esac
     assert!(
         fs::read_to_string(&requests)
             .unwrap()
-            .ends_with(&format!("/{asset}\n"))
+            .ends_with(&format!("/releases/download/{tag}/{asset}\n"))
     );
     fs::write(
         home.join(".hop-install"),
@@ -1058,9 +1065,13 @@ esac
             .ends_with("https://api.github.com/repos/example/private-hop/releases/assets/42\n")
     );
     let loader = fs::read(home.join("init.zsh")).unwrap();
+    let installed = fs::read(&bin).unwrap();
     fs::write(&archive, "bad archive").unwrap();
-    assert!(!update().status.success());
+    let failed = update();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("SHA-256 mismatch"));
     ok(w.run_binary(&bin, &["config"]));
+    assert_eq!(fs::read(bin).unwrap(), installed);
     assert_eq!(fs::read(home.join("init.zsh")).unwrap(), loader);
     assert_eq!(fs::read(config).unwrap(), config_bytes);
 }

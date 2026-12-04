@@ -29,6 +29,7 @@ fn asset(os: &str, arch: &str) -> Option<&'static str> {
 #[cfg(unix)]
 mod unix {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
     use std::io::{self, Write};
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -90,8 +91,9 @@ mod unix {
         let token = token(&home.join("gh-token")).map_err(|e| e.to_string())?;
         let archive = NamedTempFile::new().map_err(|e| e.to_string())?;
         eprintln!("Downloading {name}");
-        download(&repository(home)?, name, archive.path(), token.as_deref())?;
-        install(home, binary, archive.path()).map_err(|e| format!("Cannot install update: {e}"))?;
+        let tag = download(&repository(home)?, name, archive.path(), token.as_deref())?;
+        install(home, binary, archive.path(), &tag)
+            .map_err(|e| format!("Cannot install update: {e}"))?;
         eprintln!("Updated {}", binary.display());
         Ok(())
     }
@@ -119,32 +121,53 @@ mod unix {
         Ok(Some(value.to_owned()))
     }
 
-    fn download(repo: &str, name: &str, dest: &Path, token: Option<&str>) -> Result<(), String> {
-        if let Some(token) = token {
-            let metadata = NamedTempFile::new().map_err(|e| e.to_string())?;
-            authenticated(
-                &format!("https://api.github.com/repos/{repo}/releases/latest"),
-                "application/vnd.github+json",
-                token,
-                metadata.path(),
-            )?;
-            #[derive(serde::Deserialize)]
-            struct Release {
-                assets: Vec<Asset>,
+    fn download(
+        repo: &str,
+        name: &str,
+        dest: &Path,
+        token: Option<&str>,
+    ) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Release {
+            tag_name: String,
+            prerelease: bool,
+            assets: Vec<Asset>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Asset {
+            id: u64,
+            name: String,
+            digest: Option<String>,
+        }
+
+        let metadata = NamedTempFile::new().map_err(|e| e.to_string())?;
+        let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+        match token {
+            Some(token) => {
+                authenticated(&url, "application/vnd.github+json", token, metadata.path())
             }
-            #[derive(serde::Deserialize)]
-            struct Asset {
-                id: u64,
-                name: String,
-            }
-            let release: Release = serde_json::from_reader(metadata.as_file())
-                .map_err(|e| format!("Invalid GitHub release metadata: {e}"))?;
-            let asset = release
-                .assets
-                .iter()
-                .find(|a| a.name == name)
-                .ok_or_else(|| format!("Release has no {name}"))?;
-            return authenticated(
+            None => public_download(&url, metadata.path()),
+        }?;
+        let release: Release = serde_json::from_reader(metadata.as_file())
+            .map_err(|e| format!("Invalid GitHub release metadata: {e}"))?;
+        if release.prerelease || !stable_tag(&release.tag_name) {
+            return Err("GitHub did not return a stable release tag".into());
+        }
+        let asset = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .ok_or_else(|| format!("Release has no {name}"))?;
+        let expected = asset
+            .digest
+            .as_deref()
+            .and_then(|digest| digest.strip_prefix("sha256:"))
+            .filter(|digest| {
+                digest.len() == 64 && digest.bytes().all(|digit| digit.is_ascii_hexdigit())
+            })
+            .ok_or_else(|| format!("Release has no SHA-256 digest for {name}"))?;
+        match token {
+            Some(token) => authenticated(
                 &format!(
                     "https://api.github.com/repos/{repo}/releases/assets/{}",
                     asset.id
@@ -152,9 +175,38 @@ mod unix {
                 "application/octet-stream",
                 token,
                 dest,
-            );
+            ),
+            None => public_download(
+                &format!(
+                    "https://github.com/{repo}/releases/download/{}/{name}",
+                    release.tag_name
+                ),
+                dest,
+            ),
+        }?;
+        let mut archive = File::open(dest).map_err(|e| e.to_string())?;
+        let mut digest = Sha256::new();
+        io::copy(&mut archive, &mut digest).map_err(|e| e.to_string())?;
+        if !format!("{:x}", digest.finalize()).eq_ignore_ascii_case(expected) {
+            return Err(format!("Release archive SHA-256 mismatch for {name}"));
         }
-        let url = format!("https://github.com/{repo}/releases/latest/download/{name}");
+        Ok(release.tag_name)
+    }
+
+    fn stable_tag(tag: &str) -> bool {
+        let Some(version) = tag.strip_prefix('v') else {
+            return false;
+        };
+        let mut parts = version.split('.');
+        parts.clone().count() == 3
+            && parts.all(|part| {
+                !part.is_empty()
+                    && (part.len() == 1 || !part.starts_with('0'))
+                    && part.bytes().all(|digit| digit.is_ascii_digit())
+            })
+    }
+
+    fn public_download(url: &str, dest: &Path) -> Result<(), String> {
         let curl = Command::new("curl")
             .args([
                 "-q",
@@ -166,7 +218,7 @@ mod unix {
                 "-o",
             ])
             .arg(dest)
-            .arg(&url)
+            .arg(url)
             .status();
         if curl.is_ok_and(|s| s.success()) {
             return Ok(());
@@ -217,7 +269,7 @@ mod unix {
         }
     }
 
-    pub(super) fn install(home: &Path, binary: &Path, archive: &Path) -> io::Result<()> {
+    fn install(home: &Path, binary: &Path, archive: &Path, tag: &str) -> io::Result<()> {
         let init = home.join("init.zsh");
         if fs::symlink_metadata(&init).is_ok_and(|m| !m.is_file()) {
             return Err(io::Error::other("init.zsh must be a regular file"));
@@ -243,6 +295,22 @@ mod unix {
             .set_permissions(fs::Permissions::from_mode(0o755))?;
         staged.as_file().sync_all()?;
         let staged = staged.into_temp_path();
+        let version = Command::new(&staged)
+            .args(["--no-color", "--version"])
+            .stdin(Stdio::null())
+            .output()?;
+        // Existing Hop builds send display text to stderr for the shell bridge.
+        let text = if version.stdout.is_empty() {
+            &version.stderr
+        } else {
+            &version.stdout
+        };
+        if !version.status.success() || String::from_utf8_lossy(text).trim() != format!("Hop {tag}")
+        {
+            return Err(io::Error::other(
+                "Updated binary version does not match the release",
+            ));
+        }
         let probe = Command::new(&staged)
             .arg("--shell-init")
             .env("HOP_SHELL_BINARY", binary)

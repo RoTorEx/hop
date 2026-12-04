@@ -109,7 +109,7 @@ sh scripts/install.sh --archive ./hop-linux-armv7.tar.gz --dir "$HOME/.hop"
 sh scripts/install.sh --repo RoTorEx/hop --ref main
 ```
 
-`hop update` fetches the latest matching GitHub Release and refreshes the installed binary and startup file. An explicit installer `--repo owner/name` or `HOP_REPO` also selects the update source for that installation. For a private repository the installer accepts `GH_INSTALLER_TOKEN` and stores it in the chosen home as `gh-token` with mode 0600. [GitHub Releases](https://github.com/RoTorEx/hop/releases/latest)
+`hop update` selects the latest stable GitHub tag, verifies the published SHA-256 for its platform archive and checks the candidate version before replacing the installed binary and startup file. An explicit installer `--repo owner/name` or `HOP_REPO` also selects the update source for that installation. For a private repository the installer accepts `GH_INSTALLER_TOKEN` and stores it in the chosen home as `gh-token` with mode 0600. [GitHub Releases](https://github.com/RoTorEx/hop/releases/latest)
 
 ### Windows
 

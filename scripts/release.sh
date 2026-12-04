@@ -51,14 +51,24 @@ current = re.search(r'^version = "([^"]+)"$', package[1], re.M)[1]
 if order(target) <= order(current):
     raise SystemExit(f"Version must be greater than {current}")
 tag = f"v{target}"
-if subprocess.run(["git", "show-ref", "--verify", "--quiet", f"refs/tags/{tag}"]).returncode == 0:
-    raise SystemExit(f"Tag {tag} already exists")
+tag_ref = f"refs/tags/{tag}"
+if subprocess.run(["git", "show-ref", "--verify", "--quiet", tag_ref]).returncode != 1:
+    raise SystemExit(f"Cannot establish that {tag} is absent locally")
+remote_tag = subprocess.run(
+    ["git", "ls-remote", "--exit-code", "--refs", "--tags", "origin", tag_ref],
+    stdout=subprocess.DEVNULL,
+)
+if remote_tag.returncode != 2:
+    raise SystemExit(f"Cannot establish that {tag} is absent on origin")
 
 notes_text = old[notes].decode()
 section = re.search(r"^## \[Unreleased\][ \t]*\n(.*?)(?=^## |\Z)", notes_text, re.M | re.S)
-if not section or notes_text.count("## [Unreleased]") != 1 or not any(
-    line.strip() and not line.lstrip().startswith("#") for line in section[1].splitlines()
-):
+first = re.search(r"^## .+$", notes_text, re.M)
+if not section or not first or section.start() != first.start() or notes_text.count("## [Unreleased]") != 1:
+    raise SystemExit("The first release section must be a single Unreleased section")
+content = re.sub(r"<!--.*?-->", "", section[1], flags=re.S)
+if not any(not line.startswith("#") and not re.match(r"\[[^]]+\]:", line)
+           for raw in content.splitlines() if (line := raw.strip())):
     raise SystemExit("CHANGELOG.md needs an Unreleased entry")
 if re.search(rf"^## \[{re.escape(target)}\]", notes_text, re.M):
     raise SystemExit(f"CHANGELOG.md already has {target}")

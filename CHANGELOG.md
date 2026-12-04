@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Pin the stable update to its release tag and verify the archive digest and binary version before replacement.
+- Check the exact remote release tag and require actual changelog entries during release preparation.
 - Introduce fixed Personal, Work, Personal Archive and Work Archive domains.
   Select a domain in the menu or jump directly with a code such as `2A1`.
 - Add `is_archived` and `is_favourite` to registry records. Open favourites with
