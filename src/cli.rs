@@ -69,6 +69,8 @@ pub enum Action {
     },
     /// Print one registered path across all domains, including reserved names
     Path { name: String },
+    /// Create an example config.toml if it does not exist
+    Init,
     /// Validate config.toml and show its path
     Config,
     /// Print a version 6 preview of version 5 routing

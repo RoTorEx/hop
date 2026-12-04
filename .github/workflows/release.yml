@@ -124,15 +124,20 @@ jobs:
           extracted=$(mktemp -d)
           trap 'rm -rf "$extracted"' EXIT
           tar -xzf "${{ matrix.archive }}" -C "$extracted"
-          export HOME="$extracted"
-          mkdir -p "$HOME/.hop" "$HOME/work/fixture/.git"
-          printf 'version = 6\n[[sections]]\nroot = "%s/work"\nitems = ["fixture"]\n' "$HOME" > "$HOME/.hop/config.toml"
+          export HOP_HOME="$extracted/.hop"
+          mkdir -p "$extracted/work/fixture/.git"
           runner=()
           if [ "${{ matrix.target }}" = armv7-unknown-linux-gnueabihf ]; then
             runner=(qemu-arm -L /usr/arm-linux-gnueabihf)
           fi
           "${runner[@]}" "$extracted/hop" --version --no-color
-          test "$("${runner[@]}" "$extracted/hop" path fixture)" = "$HOME/work/fixture"
+          "${runner[@]}" "$extracted/hop" init
+          grep -Fq 'is_starred = true' "$HOP_HOME/config.toml"
+          printf 'version = 6\n[[sections]]\nroot = "%s/work"\nitems = ["fixture"]\n' "$extracted" > "$HOP_HOME/config.toml"
+          expected_config=$(sha256sum "$HOP_HOME/config.toml")
+          "${runner[@]}" "$extracted/hop" init
+          test "$(sha256sum "$HOP_HOME/config.toml")" = "$expected_config"
+          test "$("${runner[@]}" "$extracted/hop" path fixture)" = "$extracted/work/fixture"
           "${runner[@]}" "$extracted/hop" list --json | python3 -c 'import json, sys; assert json.load(sys.stdin)[0]["available"]'
 
       - name: Upload artifact

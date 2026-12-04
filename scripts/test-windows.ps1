@@ -24,6 +24,8 @@ try {
     Copy-Item -LiteralPath $source -Destination $exe
     [IO.File]::WriteAllText((Join-Path $kit '.hop-install'), '', $utf8)
     $config = Join-Path $kit 'config.toml'
+    & $exe init
+    if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText($config) -notmatch 'is_starred = true') { throw 'Config example was not created' }
     $workToml = $work.Replace('\','/')
     $content = @"
 version = 6
@@ -37,6 +39,8 @@ items = ["$name", "offline"]
     New-Item -ItemType Junction -Path $junction -Target $work | Out-Null
     & $exe --shell-init | Out-String | Invoke-Expression
     & $exe --shell-init | Out-String | Invoke-Expression
+    hop init
+    if ($LASTEXITCODE -ne 0 -or [IO.File]::ReadAllText($config) -cne $content) { throw 'Init changed the existing config' }
     if ((@($env:Path -split ';' | Where-Object { $_ -eq $bin })).Count -ne 1) { throw 'Duplicate or missing PATH entry' }
     $start = (Get-Location).Path
     $result = hop path $name

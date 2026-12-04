@@ -353,17 +353,17 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
             section(
                 &personal,
                 "personal",
-                r#"["ordinary", {path = "special", is_favourite = true}]"#,
+                r#"["ordinary", {path = "special", is_starred = true}]"#,
             ),
             format!(
-                "{}jump_root = true\nis_archived = true\nis_favourite = true\n",
+                "{}jump_root = true\nis_archived = true\nis_starred = true\n",
                 section(
                     &work,
                     "work",
                     r#"[
                         "alpha",
-                        {path = "marked", is_favourite = true},
-                        {path = "offline", is_favourite = true},
+                        {path = "marked", is_starred = true},
+                        {path = "offline", is_starred = true},
                         {path = "retired", is_archived = true, is_favourite = true},
                     ]"#,
                 )
@@ -415,11 +415,11 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
         "{unmarked:?}"
     );
     assert_eq!(
-        Path::new(&stdout(w.run(&["-f", "-s", "1"]))),
+        Path::new(&stdout(w.run(&["-fs", "1"]))),
         work.join("retired")
     );
     assert_eq!(
-        Path::new(&stdout(w.run_with_input(&["-s", "--frequent"], "2\n"))),
+        Path::new(&stdout(w.run_with_input(&["-fs"], "2\n"))),
         work.join("marked")
     );
     assert_eq!(
@@ -514,11 +514,43 @@ fn version_is_printed_on_stderr() {
 }
 
 #[test]
+fn init_creates_an_example_once_and_preserves_existing_config_bytes() {
+    let w = Workspace::new();
+    let (first, second) = std::thread::scope(|scope| {
+        let other_init = scope.spawn(|| w.run(&["init"]));
+        (w.run(&["init"]), other_init.join().unwrap())
+    });
+    let created = [first, second]
+        .into_iter()
+        .map(ok)
+        .filter(|output| String::from_utf8_lossy(&output.stderr).contains("Created example config"))
+        .count();
+    assert_eq!(created, 1);
+
+    let config = w.0.join(".hop/config.toml");
+    let example = fs::read_to_string(&config).unwrap();
+    assert!(example.contains("# [[sections]]") && example.contains("is_starred = true"));
+    assert_eq!(stdout(w.run(&["list", "--all-domains", "--json"])), "[]");
+
+    for existing in ["version = 6\r\n# My registry\r\n", "", "unfinished = ["] {
+        fs::write(&config, existing).unwrap();
+        let output = ok(w.run(&["init"]));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Config already exists"));
+        assert_eq!(fs::read(&config).unwrap(), existing.as_bytes());
+    }
+}
+
+#[test]
 fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
     let routing = home.join("routing");
     fs::create_dir_all(&routing).unwrap();
+    let init = w.run(&["init"]);
+    assert!(!init.status.success());
+    assert!(String::from_utf8_lossy(&init.stderr).contains("hop migrate"));
+    assert!(!home.join("config.toml").exists());
     let root = w.0.join("projects");
     let excluded = root.join("backup");
     let settings = format!(
