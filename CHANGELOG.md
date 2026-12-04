@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Open a domain's groups with a number such as `hop 1`. Use `-f` for `--frequent` and `-s` for `--favourites`.
+
 ## [0.8.1] - 2026-12-04
 
 - Document domain navigation, optional archive and favourite flags, and the lookup contract for scripts and agents.

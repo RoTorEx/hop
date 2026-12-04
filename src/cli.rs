@@ -8,17 +8,17 @@ use std::path::PathBuf;
     styles = ui::HELP_STYLES,
     disable_version_flag = true,
     arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
-    after_help = "Use 2A1 for Work's first item in group A, 2A0 for its root, or A1 in the default domain. A number selects a frequent position in the default domain. Use ~ for the Hop home.")]
+    after_help = "Use 1 to open Personal groups, 2A1 for Work's first item in group A, 2A0 for its root, or A1 in the default domain. Use -f 1 for the first ranked destination in the default domain and ~ for the Hop home.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Action>,
-    /// Project name, domain and group selector, frequent position or ~
+    /// Project name, domain number, group code, ranked position with -f, or ~
     pub target: Option<String>,
-    /// Show favourites across domains
-    #[arg(short = 'f', long, global = true)]
+    /// Show favourites using their domain codes
+    #[arg(short = 's', long, global = true)]
     pub favourites: bool,
     /// Rank available destinations by successful jumps
-    #[arg(long, global = true)]
+    #[arg(short = 'f', long, global = true)]
     pub frequent: bool,
     /// Copy the selected path to the system clipboard
     #[arg(short = 'c', long)]

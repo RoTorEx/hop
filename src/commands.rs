@@ -209,7 +209,7 @@ fn select_target<'a>(
 
     // Reserve compact selectors and try spaced names before interpreting them as selectors.
     let name_candidate = |input: &str| {
-        !position_shaped(input)
+        !number_shaped(input)
             && (input.contains(char::is_whitespace) || !registry::selector_shaped(input))
     };
     for candidate in [raw, target]
@@ -227,7 +227,7 @@ fn select_target<'a>(
             break;
         }
     }
-    if position_shaped(target) {
+    if number_shaped(target) {
         let domain = list_domain(home, None, favourites)?;
         let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
         let rows = history::ranked(view_entries(registry, domain, favourites), &history);
@@ -240,6 +240,15 @@ fn select_target<'a>(
     Err(format!("Unknown destination: {raw}"))
 }
 
+fn select_domain(registry: &Registry, input: &str) -> Result<Domain, &'static str> {
+    let domain = Domain::from_number(input).ok_or("Expected a domain number from 1 to 4")?;
+    registry
+        .in_domain(Some(domain))
+        .any(|entry| entry.available)
+        .then_some(domain)
+        .ok_or("No available destinations in this domain")
+}
+
 fn domain_prompt(home: &Home, registry: &Registry, color: bool) -> Result<Option<Domain>, String> {
     show_domains(home, registry, color)?;
     if !registry
@@ -250,28 +259,29 @@ fn domain_prompt(home: &Home, registry: &Registry, color: bool) -> Result<Option
         return Err("No available destinations in any domain".into());
     }
     ui::prompt("choose domain", "<number>", color, |input| {
-        let domain = Domain::from_number(input).ok_or("Expected a domain number from 1 to 4")?;
-        registry
-            .in_domain(Some(domain))
-            .any(|entry| entry.available)
-            .then_some(domain)
-            .ok_or("No available destinations in this domain")
+        select_domain(registry, input)
     })
 }
 
 fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> {
-    if let Some(target) = args.target.as_deref() {
-        return emit(
-            select_target(home, registry, target, args.favourites)?,
-            args,
-        );
-    }
+    let requested_domain = match args.target.as_deref() {
+        Some(target) if !args.frequent && number_shaped(target.trim()) => {
+            Some(select_domain(registry, target.trim())?)
+        }
+        Some(target) => {
+            return emit(
+                select_target(home, registry, target, args.favourites)?,
+                args,
+            );
+        }
+        None => None,
+    };
     let color = !args.no_color && ui::color_enabled();
     let list = args.command.is_some();
     let start = (!list && !args.copy_path && io::stdin().is_terminal()).then(Instant::now);
     let domain = match args.command {
         Some(Action::List { domain, .. }) => list_domain(home, domain, args.favourites)?,
-        None if args.favourites => None,
+        None if requested_domain.is_some() || args.favourites => requested_domain,
         None => domain_prompt(home, registry, color)?,
         _ => unreachable!("only list and jump commands browse"),
     };
@@ -342,9 +352,12 @@ fn browse<'a>(
             );
         }
         return ui::prompt(action, "<domain><sector><position>", color, |input| {
-            let (domain, selector) =
+            let (selected_domain, selector) =
                 registry::domain_selector(input).ok_or("Expected a favourite code such as 2A1")?;
-            registry::select(&registry.sectors(domain), selector, true)
+            if domain.is_some_and(|domain| domain != selected_domain) {
+                return Err("Choose a favourite from this domain");
+            }
+            registry::select(&registry.sectors(selected_domain), selector, true)
         });
     }
 
@@ -360,12 +373,12 @@ fn browse<'a>(
     })
 }
 
-fn position_shaped(target: &str) -> bool {
+fn number_shaped(target: &str) -> bool {
     !target.is_empty() && target.bytes().all(|c| c.is_ascii_digit())
 }
 
 fn position<'a>(rows: &[(&'a Entry, u64)], target: &str) -> Result<&'a Path, &'static str> {
-    if !position_shaped(target) {
+    if !number_shaped(target) {
         return Err("Expected a positive frequent position");
     }
     let i = target

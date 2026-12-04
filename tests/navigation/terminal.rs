@@ -231,9 +231,12 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
             r#"
             set -eu
             eval "$("$HOP_TEST_BINARY" --shell-init)"
+            start="$PWD"
+            if hop 2; then exit 12; fi
+            test "$PWD" = "$start"
             hop
             test "$PWD" = "$HOP_TEST_ROOT"
-            if hop --frequent -c; then exit 13; fi
+            if hop -f -c; then exit 13; fi
             test "$PWD" = "$HOP_TEST_ROOT"
             if hop; then exit 14; fi
             test "$PWD" = "$HOP_TEST_ROOT"
@@ -243,6 +246,9 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
         .env("HOP_TEST_ROOT", &work);
     let mut terminal = Terminal::start(shell);
     let prompt = "\x1b[94m>\x1b[0m \x1b[1mjump to\x1b[0m \x1b[2m<sector><position>\x1b[0m: ";
+    terminal.expect("Projects (work)");
+    terminal.expect(prompt);
+    terminal.send(b"\x1b");
     terminal.expect("Domains");
     terminal.expect("choose domain");
     terminal.expect("<number>");
@@ -283,7 +289,7 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
     let stats = String::from_utf8(ok(w.run(&["stats"])).stderr).unwrap();
     assert!(stats.contains("Total successful jumps: 1"), "{stats}");
     assert!(stats.contains("default, selected: 1 searches"), "{stats}");
-    assert!(stats.contains("default, canceled: 1 searches"), "{stats}");
+    assert!(stats.contains("default, canceled: 2 searches"), "{stats}");
 }
 
 #[test]
