@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-04
+
 - Expand regression tests for terminal styling, section-root jumps, short
   flags, clipboard copying, and shell activation.
 - Verify exact release tags and prerelease publication with offline tests.
