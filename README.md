@@ -87,6 +87,8 @@ The domain numbers are fixed. `1` is Personal, `2` is Work, `3` is Personal Arch
 | `hop -c 2A1` / `hop --copy-path 2A1` | Copy the first Work path in group A |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
+Use `-V` or `--version` to show the installed version and `--help` for command help. Add `-v` (`--verbose`) for diagnostics on stderr. Compatible short flags can be combined, as in `hop -fsv 1`.
+
 The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
 
 ## Scripts and agents

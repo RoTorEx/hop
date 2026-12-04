@@ -6,8 +6,8 @@ use std::path::PathBuf;
 #[derive(Debug, Parser)]
 #[command(name = "hop", version = concat!("v", env!("CARGO_PKG_VERSION")), about = "Jump to a registered project",
     styles = ui::HELP_STYLES,
-    disable_version_flag = true,
-    arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
+    disable_help_flag = true,
+    arg(clap::Arg::new("help").long("help").global(true).action(clap::ArgAction::Help).help("Print help")),
     after_help = "Use 1 to open Personal groups, 2A1 for Work's first item in group A, 2A0 for its root, or A1 in the default domain. Use -f 1 for the first ranked destination in the default domain and ~ for the Hop home.")]
 pub struct Cli {
     #[command(subcommand)]
@@ -23,6 +23,9 @@ pub struct Cli {
     /// Copy the selected path to the system clipboard
     #[arg(short = 'c', long)]
     pub copy_path: bool,
+    /// Show diagnostics on stderr
+    #[arg(short = 'v', long, global = true)]
+    pub verbose: bool,
     /// Store the default domain in the current Hop home
     #[arg(
         long,
@@ -142,7 +145,7 @@ impl Cli {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
+    use clap::{CommandFactory, error::ErrorKind};
 
     #[test]
     fn help_styles_headings_and_keeps_registry_commands_in_plain_output() {
@@ -154,6 +157,22 @@ mod tests {
         let plain = help.to_string();
         assert!(!plain.contains('\x1b'));
         assert!(plain.contains("migrate") && plain.contains("path"));
+    }
+
+    #[test]
+    fn help_requires_the_long_option_including_on_subcommands() {
+        for args in [&["hop", "--help"][..], &["hop", "list", "--help"]] {
+            assert_eq!(
+                Cli::try_parse_from(args).unwrap_err().kind(),
+                ErrorKind::DisplayHelp
+            );
+        }
+        for args in [&["hop", "-h"][..], &["hop", "list", "-h"], &["hop", "-fsh"]] {
+            assert_eq!(
+                Cli::try_parse_from(args).unwrap_err().kind(),
+                ErrorKind::UnknownArgument
+            );
+        }
     }
 
     #[test]

@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Use `-V` or `--version` for the version, `-v` or `--verbose` for diagnostics, and `--help` for help.
+
 ## [0.8.2] - 2026-12-04
 
 - Open a domain's groups with a number such as `hop 1`. Use `-f` for `--frequent`, `-s` for `--favourites`, and `-fs` for ranked favourites.

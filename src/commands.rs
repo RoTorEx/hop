@@ -31,6 +31,9 @@ pub fn run(args: Cli) -> Result<u8, String> {
         return Ok(0);
     }
     let home = Home::current(args.record_from.as_deref())?;
+    if args.verbose {
+        eprintln!("Hop home: {}", home.directory.display());
+    }
     if let Some(domain) = args.set_default_domain {
         home.set_default_domain(domain).map_err(|e| e.to_string())?;
         eprintln!("Default domain: {}", domain.name());
@@ -49,7 +52,21 @@ pub fn run(args: Cli) -> Result<u8, String> {
         record(&home, path)?;
         return Ok(0);
     }
-    let registry = || Config::load(&home.directory).map(|config| Registry::new(&config));
+    let registry = || -> Result<Registry, String> {
+        let registry = Registry::new(&Config::load(&home.directory)?);
+        if args.verbose {
+            let available = registry
+                .entries
+                .iter()
+                .filter(|entry| entry.available)
+                .count();
+            eprintln!(
+                "Registry: {available} of {} destinations available",
+                registry.entries.len()
+            );
+        }
+        Ok(registry)
+    };
     match &args.command {
         Some(Action::Migrate { output }) => {
             let preview = config::migrate(&home.directory)?;
@@ -423,6 +440,9 @@ fn emit(path: &Path, args: &Cli) -> Result<u8, String> {
             shell::activation_command(&binary)
         );
         return Ok(1);
+    }
+    if args.verbose {
+        eprintln!("Selected: {}", path.display());
     }
     println!("{}", path.display());
     Ok(if args.shell_bridge {
