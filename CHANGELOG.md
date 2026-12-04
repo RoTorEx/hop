@@ -4,6 +4,10 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Expand regression tests for terminal styling, section-root jumps, short
+  flags, clipboard copying, and shell activation.
+- Verify exact release tags and prerelease publication with offline tests.
+
 ## [0.7.4] - 2026-12-03
 
 - Add `-p`, `-w`, and `-a` as shortcuts for the Personal, Work, and Archive scopes.
