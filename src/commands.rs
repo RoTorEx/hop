@@ -10,6 +10,9 @@ use crate::registry::{self, Domain, Entry, Registry};
 use crate::{scan, shell, ui, update, usage};
 use serde_json::json;
 
+const NO_FAVOURITES: &str =
+    "No available favourites. Mark entries with is_starred = true in config.toml.";
+
 pub fn run(args: Cli) -> Result<u8, String> {
     args.validate()?;
     if args.shell_init {
@@ -74,6 +77,16 @@ pub fn run(args: Cli) -> Result<u8, String> {
         Some(Action::Scan { root }) => {
             let config = Config::optional(&home.directory)?;
             scan::run(home.user.as_deref(), config.as_ref(), root.as_deref())?;
+        }
+        Some(Action::Init) => {
+            let path = home.directory.join("config.toml");
+            let created = config::create_example(&home.directory)
+                .map_err(|error| format!("Cannot initialize {} ({error})", path.display()))?;
+            if created {
+                eprintln!("Created example config at {}", path.display());
+            } else {
+                eprintln!("Config already exists at {}", path.display());
+            }
         }
         Some(Action::Config) => {
             Config::load(&home.directory)?;
@@ -333,7 +346,11 @@ fn browse<'a>(
             return Ok(None);
         }
         if rows.is_empty() {
-            return Err("No available destinations in this view".into());
+            return Err(if args.favourites {
+                NO_FAVOURITES.into()
+            } else {
+                "No available destinations in this view".into()
+            });
         }
         return ui::prompt(action, "<position>", color, |input| position(&rows, input));
     }
@@ -346,10 +363,7 @@ fn browse<'a>(
             return Ok(None);
         }
         if rows.is_empty() {
-            return Err(
-                "No available favourites. Mark entries with is_favourite = true in config.toml."
-                    .into(),
-            );
+            return Err(NO_FAVOURITES.into());
         }
         return ui::prompt(action, "<domain><sector><position>", color, |input| {
             let (selected_domain, selector) =

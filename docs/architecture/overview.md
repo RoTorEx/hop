@@ -19,7 +19,7 @@ Both generated shells invoke the absolute executable with a private bridge flag.
 
 | Path | Owner and meaning |
 | --- | --- |
-| `config.toml` | User-edited version 6 registry and scan settings |
+| `config.toml` | User-edited version 6 registry and scan settings. `hop init` creates the example atomically at an unused path. |
 | `default-scope` | Local default domain choice |
 | `history.toml`, `history.lock` | Version 2 name-keyed counts and their exclusive writer lock |
 | `logs/events.jsonl` | Bounded local outcomes and interactive search durations |

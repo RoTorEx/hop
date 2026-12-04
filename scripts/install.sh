@@ -245,8 +245,12 @@ else
 fi
 mv -f "$temporary_init" "$install_dir/init.zsh"
 mv -f "$temporary_binary" "$installed_binary"
-if [ "$v6" -eq 1 ] && [ ! -e "$install_dir/config.toml" ] && [ ! -d "$install_dir/routing" ]; then
-    (set -C; umask 077; printf 'version = 6\n' > "$install_dir/config.toml") || test -f "$install_dir/config.toml"
+if [ "$v6" -eq 1 ] && [ ! -e "$install_dir/config.toml" ] && [ ! -L "$install_dir/config.toml" ] && [ ! -d "$install_dir/routing" ]; then
+    if "$installed_binary" help init >/dev/null 2>&1; then
+        HOP_HOME="$install_dir" "$installed_binary" init
+    else
+        (set -C; umask 077; printf 'version = 6\n' > "$install_dir/config.toml") || test -f "$install_dir/config.toml"
+    fi
 fi
 if [ -n "$installer_token" ]; then
     temporary_token="$(mktemp "$install_dir/.gh-token.XXXXXX")"

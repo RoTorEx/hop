@@ -12,7 +12,7 @@ make version
 ./scripts/install.sh --source "$PWD"
 ```
 
-A fresh Unix install creates `~/.hop/bin/hop`, `~/.hop/config.toml`, and `~/.hop/init.zsh`. The installer adds one source line to the active bash or zsh profile. Use `--no-profile` for manual activation.
+A fresh Unix install creates `~/.hop/bin/hop`, an example `~/.hop/config.toml`, and `~/.hop/init.zsh`. The installer adds one source line to the active bash or zsh profile. Use `--no-profile` for manual activation.
 
 ```bash
 source "$HOME/.hop/init.zsh"
@@ -28,7 +28,7 @@ The runtime chooses `HOP_HOME` first, then the running executable's own home if 
 
 ## Registry
 
-Edit `config.toml` in the active home. Use absolute roots and relative items. A registered item needs a `.git` file or directory to be available. Set `jump_root = true` to register a root directory for name lookup, JSON lists, and frequent jumps.
+Run `hop init` after extracting a standalone binary to create an example `config.toml` in the active home. When the file already exists, `hop init` reports its path. Uncomment and edit the example section to add your projects. Use absolute roots and relative items. A registered item needs a `.git` file or directory to be available. Set `jump_root = true` to register a root directory for name lookup, JSON lists, and frequent jumps.
 
 ```toml
 version = 6
@@ -45,12 +45,12 @@ scope = "work"
 root = "/home/alex/workspace/company"
 jump_root = true
 items = [
-    { path = "api", is_favourite = true },
+    { path = "api", is_starred = true },
     { path = "services/worker", is_archived = true },
 ]
 ```
 
-Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_favourite`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
+Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_starred`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Hop accepts `is_favourite` as an alias when reading older files. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
 
 ### Migrate a version 5 installation
 
@@ -83,7 +83,7 @@ The domain numbers are fixed. `1` is Personal, `2` is Work, `3` is Personal Arch
 | `hop -s 2` | Select from Work favourites |
 | `hop -f` / `hop --frequent` | Choose a domain and rank its destinations by jumps |
 | `hop -f 1` | Jump to the highest-ranked destination in the default domain |
-| `hop -f -s` | Rank favourites from all four domains by jumps |
+| `hop -fs` | Rank favourites from all four domains by jumps |
 | `hop -c 2A1` / `hop --copy-path 2A1` | Copy the first Work path in group A |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
@@ -126,11 +126,12 @@ Expand-Archive -LiteralPath '.\hop-windows-x86_64.zip' -DestinationPath $hopBin 
 New-Item -ItemType File -Force -Path (Join-Path $hopHome '.hop-install') | Out-Null
 $hopExe = Join-Path $hopBin 'hop.exe'
 & $hopExe --shell-init | Out-String | Invoke-Expression
+hop init
 $quotedExe = "'" + $hopExe.Replace("'", "''") + "'"
 Write-Output "& $quotedExe --shell-init | Out-String | Invoke-Expression"
 ```
 
-Put the printed command in `$PROFILE.CurrentUserAllHosts` for startup. Create the v6 config in that home or migrate the old routing files. Use forward slashes or TOML literal strings for Windows paths. Set `scan_all_drives = true` to scan ready local fixed drives. Update a Windows installation by replacing its ZIP executable after it exits. Run the native integration test with `scripts/test-windows.ps1 -Binary <path-to-hop.exe>`.
+Put the printed command in `$PROFILE.CurrentUserAllHosts` for startup. Edit `config.toml` in that home or use `hop migrate` to preview a config from old routing files. Use forward slashes or TOML literal strings for Windows paths. Set `scan_all_drives = true` to scan ready local fixed drives. Update a Windows installation by replacing its ZIP executable after it exits. Run the native integration test with `scripts/test-windows.ps1 -Binary <path-to-hop.exe>`.
 
 ## Release Flow
 

@@ -1,12 +1,21 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::registry::Scope;
 
 pub const VERSION: u32 = 6;
+const SPLIT_ROUTING_HELP: &str =
+    "Found split routing files. Run `hop migrate` to preview a version 6 config.";
+const EXAMPLE_SECTION: &str = r#"# Uncomment and edit this section to register your projects.
+# Use an absolute root and project paths relative to it.
+# [[sections]]
+# root = "/absolute/path/to/projects"
+# scope = "personal"
+# items = ["project", { path = "starred-project", is_starred = true }]
+"#;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +41,12 @@ pub struct Section {
     pub jump_root: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_archived: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "is_starred",
+        alias = "is_favourite",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub is_favourite: bool,
     pub items: Vec<Item>,
 }
@@ -50,7 +64,12 @@ pub struct ItemRecord {
     path: PathBuf,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_archived: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "is_starred",
+        alias = "is_favourite",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     is_favourite: bool,
 }
 
@@ -93,7 +112,7 @@ impl Config {
     pub fn load(home: &Path) -> Result<Self, String> {
         Self::optional(home)?.ok_or_else(|| {
             format!(
-                "Create {} with version = 6 and your sections.",
+                "Run `hop init` to create an example at {}.",
                 home.join("config.toml").display()
             )
         })
@@ -105,10 +124,9 @@ impl Config {
             Ok(text) => Self::parse(&text)
                 .map(Some)
                 .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && home.join("routing").is_dir() => Err(
-                "Found split routing files. Run `hop migrate` to preview a version 6 config."
-                    .into(),
-            ),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && home.join("routing").is_dir() => {
+                Err(SPLIT_ROUTING_HELP.into())
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
@@ -195,6 +213,28 @@ impl Config {
             }
         }
         Ok(())
+    }
+}
+
+pub(crate) fn create_example(home: &Path) -> io::Result<bool> {
+    let path = home.join("config.toml");
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    if home.join("routing").is_dir() {
+        return Err(io::Error::other(SPLIT_ROUTING_HELP));
+    }
+
+    fs::create_dir_all(home)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(home)?;
+    write!(temporary, "version = {VERSION}\n\n{EXAMPLE_SECTION}")?;
+    temporary.as_file().sync_all()?;
+    match temporary.persist_noclobber(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error),
     }
 }
 
@@ -298,6 +338,20 @@ pub fn migrate(home: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_favourite_fields_serialize_as_starred() {
+        let root = std::env::temp_dir();
+        let text = format!(
+            "version=6\n[[sections]]\nroot={}\njump_root=true\nis_favourite=true\nitems=[{{path='repo', is_favourite=true}}]\n",
+            serde_json::json!(root),
+        );
+        let config = Config::parse(&text).unwrap();
+        let canonical = toml::to_string(&config).unwrap();
+        assert_eq!(canonical.matches("is_starred = true").count(), 2);
+        assert!(!canonical.contains("is_favourite"));
+        Config::parse(&canonical).unwrap();
+    }
 
     #[test]
     fn rejects_escape_and_ambiguous_scan_settings() {
