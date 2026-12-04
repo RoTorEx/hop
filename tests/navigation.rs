@@ -912,7 +912,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         &home,
         &[
             routes(&group, "personal", false, &["alpha [1]"]),
-            routes(&work, "work", false, &["repo"]),
+            section(&work, "work", r#"[{path = "repo", is_starred = true}]"#),
         ],
     );
     let initial = fs::read(&original).unwrap();
@@ -940,6 +940,9 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         test "$PWD" = "$start"
         hop -c a1
         test "$(cat "$HOP_TEST_COPY")" = "$DEST"
+        test "$PWD" = "$start"
+        hop -fsc 1
+        test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
         test "$PWD" = "$start"
         hop -c 2a1
         test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
