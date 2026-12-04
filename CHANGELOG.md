@@ -4,6 +4,13 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Introduce fixed Personal, Work, Personal Archive and Work Archive domains.
+  Select a domain in the menu or jump directly with a code such as `2A1`.
+- Add `is_archived` and `is_favourite` to registry records. Open favourites with
+  `-f` and add `--frequent` to rank by successful jumps.
+- Use `hop list work` to select a domain for listing and
+  `--set-default-domain work` to select the default.
+
 ## [0.7.5] - 2026-12-04
 
 - Expand regression tests for terminal styling, section-root jumps, short

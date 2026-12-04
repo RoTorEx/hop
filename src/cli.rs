@@ -1,4 +1,4 @@
-use crate::registry::Scope;
+use crate::registry::Domain;
 use crate::ui;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -8,33 +8,29 @@ use std::path::PathBuf;
     styles = ui::HELP_STYLES,
     disable_version_flag = true,
     arg(clap::Arg::new("version").long("version").short('V').short_alias('v').action(clap::ArgAction::Version).help("Print version")),
-    after_help = "Use A1 for a section item, A0 for its root, a number for a frequent position, or ~ for the Hop home.")]
+    after_help = "Use 2A1 for Work's first item in group A, 2A0 for its root, or A1 in the default domain. A number selects a frequent position in the default domain. Use ~ for the Hop home.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Action>,
-    /// Project name, section selector, frequent position or ~
+    /// Project name, domain and group selector, frequent position or ~
     pub target: Option<String>,
-    /// Override the saved scope for this jump or list
-    #[arg(long, global = true)]
-    scope: Option<Scope>,
-    /// Use the personal scope for this jump or list
-    #[arg(short = 'p', global = true)]
-    personal: bool,
-    /// Use the work scope for this jump or list
-    #[arg(short = 'w', global = true)]
-    work: bool,
-    /// Use the archive scope for this jump or list
-    #[arg(short = 'a', global = true)]
-    archive: bool,
+    /// Show favourites across domains
+    #[arg(short = 'f', long, global = true)]
+    pub favourites: bool,
     /// Rank available destinations by successful jumps
     #[arg(long, global = true)]
     pub frequent: bool,
     /// Copy the selected path to the system clipboard
     #[arg(short = 'c', long)]
     pub copy_path: bool,
-    /// Store the default scope in the current Hop home
-    #[arg(long, group = "operation", conflicts_with = "target")]
-    pub set_default_scope: Option<Scope>,
+    /// Store the default domain in the current Hop home
+    #[arg(
+        long,
+        alias = "set-default-scope",
+        group = "operation",
+        conflicts_with = "target"
+    )]
+    pub set_default_domain: Option<Domain>,
     /// Generate integration for the calling shell
     #[arg(long, group = "operation", conflicts_with = "target")]
     pub shell_init: bool,
@@ -57,14 +53,21 @@ pub struct Cli {
 pub enum Action {
     /// Preview the available destinations
     List {
+        /// Domain name or number
+        domain: Option<Domain>,
         /// Emit JSON registry entries, including unavailable destinations
         #[arg(long)]
         json: bool,
-        /// Include personal, work and archive in the JSON output
-        #[arg(long, requires = "json", conflicts_with = "scope")]
-        all_scopes: bool,
+        /// Include the full registry in the JSON output
+        #[arg(
+            long,
+            alias = "all-scopes",
+            requires = "json",
+            conflicts_with = "domain"
+        )]
+        all_domains: bool,
     },
-    /// Print one registered path across all scopes, including reserved names
+    /// Print one registered path across all domains, including reserved names
     Path { name: String },
     /// Validate config.toml and show its path
     Config,
@@ -79,8 +82,9 @@ pub enum Action {
         #[arg(long)]
         root: Option<PathBuf>,
     },
-    /// Show registered and available item counts by scope
-    Scopes,
+    /// Show domain numbers and registered and available item counts
+    #[command(alias = "scopes")]
+    Domains,
     /// Show lifetime jumps and retained interactive search times
     Stats,
     /// Update the installed Unix binary and shell bridge
@@ -110,50 +114,26 @@ impl Cli {
         }
     }
 
-    pub fn validate(&self) -> Result<Option<Scope>, String> {
+    pub fn validate(&self) -> Result<(), String> {
         let operation = self.shell_init
             || self.record_jump_failed
             || self.record_jump.is_some()
-            || self.set_default_scope.is_some();
+            || self.set_default_domain.is_some();
         if self.command.is_some() && (operation || self.target.is_some() || self.copy_path) {
             return Err("A subcommand cannot be combined with a jump or another operation".into());
         }
         if operation && self.copy_path {
             return Err("--copy-path requires a jump".into());
         }
-        // Global arguments can appear on either side of a subcommand.
-        let mut scopes = [
-            self.scope,
-            self.personal.then_some(Scope::Personal),
-            self.work.then_some(Scope::Work),
-            self.archive.then_some(Scope::Archive),
-        ]
-        .into_iter()
-        .flatten();
-        let scope = scopes.next();
-        if scopes.next().is_some() {
-            return Err("Choose one scope with --scope, -p, -w, or -a".into());
-        }
-        if scope.is_some()
-            && matches!(
-                self.command,
-                Some(Action::List {
-                    all_scopes: true,
-                    ..
-                })
-            )
-        {
-            return Err("Choose either --all-scopes or a single scope".into());
-        }
-        if (scope.is_some() || self.frequent)
+        if (self.favourites || self.frequent)
             && (operation || !matches!(self.command, None | Some(Action::List { .. })))
         {
-            return Err("Scope selection and --frequent apply to jumps and lists".into());
+            return Err("--favourites and --frequent apply to jumps and lists".into());
         }
         if self.frequent && matches!(self.command, Some(Action::List { json: true, .. })) {
             return Err("--frequent applies to human lists".into());
         }
-        Ok(scope)
+        Ok(())
     }
 }
 
@@ -175,37 +155,35 @@ mod tests {
     }
 
     #[test]
-    fn paths_take_literal_names_and_scope_has_both_spellings() {
+    fn paths_take_literal_names_and_lists_accept_domain_names_or_numbers() {
         for name in ["A1", "list", "12"] {
             assert!(
                 matches!(Cli::try_parse_from(["hop", "path", name]).unwrap().command, Some(Action::Path { name: n }) if n == name)
             );
         }
-        for args in [
-            vec!["hop", "--scope=work", "list"],
-            vec!["hop", "list", "--scope", "work"],
-        ] {
-            assert_eq!(
-                Cli::try_parse_from(args).unwrap().validate().unwrap(),
-                Some(Scope::Work)
-            );
+        for domain in ["work", "2"] {
+            assert!(matches!(
+                Cli::try_parse_from(["hop", "list", domain])
+                    .unwrap()
+                    .command,
+                Some(Action::List {
+                    domain: Some(Domain::Work),
+                    ..
+                })
+            ));
         }
     }
 
     #[test]
-    fn scope_flags_conflict_with_other_scope_choices() {
-        let conflicts: &[&[&str]] = &[
-            &["hop", "-w", "-p"],
-            &["hop", "-p", "--scope", "work"],
-            &["hop", "-w", "list", "-a"],
-            &["hop", "-w", "list", "--json", "--all-scopes"],
-            &["hop", "list", "--json", "--all-scopes", "-w"],
+    fn retired_scope_options_are_rejected() {
+        let retired: &[&[&str]] = &[
+            &["hop", "--scope", "work"],
+            &["hop", "-p"],
+            &["hop", "-w"],
+            &["hop", "-a"],
         ];
-        for &args in conflicts {
-            assert!(
-                Cli::try_parse_from(args).unwrap().validate().is_err(),
-                "{args:?}"
-            );
+        for &args in retired {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
         }
     }
 }

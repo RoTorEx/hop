@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::home::write_state;
-use crate::registry::{DestinationNames, Entry, Registry, Scope, compare_paths};
+use crate::registry::{DestinationNames, Entry, compare_paths};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -110,12 +110,10 @@ pub fn record(home: &Path, names: &DestinationNames, path: &Path) -> io::Result<
 }
 
 pub fn ranked<'a>(
-    registry: &'a Registry,
-    scope: Scope,
+    entries: impl Iterator<Item = &'a Entry>,
     history: &History,
 ) -> Vec<(&'a Entry, u64)> {
-    let mut rows: Vec<_> = registry
-        .in_scope(Some(scope))
+    let mut rows: Vec<_> = entries
         .filter(|e| e.available)
         .map(|e| (e, history.get(&e.name).map_or(0, |c| c.jumps)))
         .collect();

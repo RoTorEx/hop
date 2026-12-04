@@ -179,7 +179,7 @@ fn colors_reach_the_terminal_and_respect_color_preferences() {
     for heading in ["Usage", "Commands", "Options"] {
         assert!(help.contains(&format!("\x1b[94m{heading}")), "{help:?}");
     }
-    let menu = terminal(&["-w", "list"]);
+    let menu = terminal(&["list", "work"]);
     for part in [
         "\x1b[33m*",
         "\x1b[94mProjects (work)",
@@ -189,7 +189,7 @@ fn colors_reach_the_terminal_and_respect_color_preferences() {
     ] {
         assert!(menu.contains(part), "Missing {part:?} in {menu:?}");
     }
-    let frequent = terminal(&["-w", "list", "--frequent"]);
+    let frequent = terminal(&["list", "work", "--frequent"]);
     for part in [
         "\x1b[94mFrequent projects (work)",
         "\x1b[2m12 jumps",
@@ -206,7 +206,7 @@ fn colors_reach_the_terminal_and_respect_color_preferences() {
         );
     }
     for (variable, value) in [("NO_COLOR", "1"), ("TERM", "dumb")] {
-        let mut command = command(&["-w", "list"]);
+        let mut command = command(&["list", "work"]);
         command.env(variable, value);
         let (status, output) = Terminal::start(command).finish();
         assert!(
@@ -215,13 +215,13 @@ fn colors_reach_the_terminal_and_respect_color_preferences() {
         );
         assert!(!output.contains('\x1b'), "{variable}={value}: {output:?}");
     }
-    let piped = ok(command(&["-w", "list"]).output().unwrap());
+    let piped = ok(command(&["list", "work"]).output().unwrap());
     assert!(piped.stdout.is_empty());
     assert!(!piped.stderr.contains(&b'\x1b'));
 }
 
 #[test]
-fn terminal_root_selection_retries_and_cancels_without_recording_a_second_jump() {
+fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump() {
     let w = Workspace::new();
     let work = work_fixture(&w);
     let mut shell = terminal_command(&w, Path::new("bash"));
@@ -231,9 +231,11 @@ fn terminal_root_selection_retries_and_cancels_without_recording_a_second_jump()
             r#"
             set -eu
             eval "$("$HOP_TEST_BINARY" --shell-init)"
-            hop -w
+            hop
             test "$PWD" = "$HOP_TEST_ROOT"
-            if hop -w --frequent -c; then exit 13; fi
+            if hop --frequent -c; then exit 13; fi
+            test "$PWD" = "$HOP_TEST_ROOT"
+            if hop; then exit 14; fi
             test "$PWD" = "$HOP_TEST_ROOT"
         "#,
         ])
@@ -241,6 +243,17 @@ fn terminal_root_selection_retries_and_cancels_without_recording_a_second_jump()
         .env("HOP_TEST_ROOT", &work);
     let mut terminal = Terminal::start(shell);
     let prompt = "\x1b[94m>\x1b[0m \x1b[1mjump to\x1b[0m \x1b[2m<sector><position>\x1b[0m: ";
+    terminal.expect("Domains");
+    terminal.expect("choose domain");
+    terminal.expect("<number>");
+    terminal.send(b"9\r");
+    terminal.expect("choose domain");
+    terminal.expect("<number>");
+    terminal.send(b"1\r");
+    terminal.expect("choose domain");
+    terminal.expect("<number>");
+    terminal.send(b"2\r");
+    terminal.expect("Projects (work)");
     terminal.expect(prompt);
     terminal.send(b"a99\r");
     terminal.expect("\x1b[31mNo such project");
@@ -253,13 +266,24 @@ fn terminal_root_selection_retries_and_cancels_without_recording_a_second_jump()
     fs::rename(&offline, &work).unwrap();
     terminal.expect(prompt);
     terminal.send(b"a 0\r");
+    terminal.expect("Domains");
+    terminal.expect("choose domain");
+    terminal.expect("<number>");
+    terminal.send(b"2\r");
+    terminal.expect("Frequent projects (work)");
     terminal.expect("\x1b[94m>\x1b[0m \x1b[1mcopy\x1b[0m \x1b[2m<position>\x1b[0m: ");
+    terminal.send(b"\x1b");
+    terminal.expect("Domains");
+    terminal.expect("choose domain");
+    terminal.expect("<number>");
     terminal.send(b"\x1b");
 
     let (status, output) = terminal.finish();
     assert!(status.success(), "{status}: {output:?}");
     let stats = String::from_utf8(ok(w.run(&["stats"])).stderr).unwrap();
     assert!(stats.contains("Total successful jumps: 1"), "{stats}");
+    assert!(stats.contains("default, selected: 1 searches"), "{stats}");
+    assert!(stats.contains("default, canceled: 1 searches"), "{stats}");
 }
 
 #[test]
@@ -270,7 +294,7 @@ fn uninitialized_shell_gets_a_runnable_activation_for_the_running_binary() {
     fs::create_dir_all(binary.parent().unwrap()).unwrap();
     install_test_binary(&binary);
     let mut command = terminal_command(&w, &binary);
-    command.args(["-w", "a0"]);
+    command.arg("2a0");
     let (status, output) = Terminal::start(command).finish();
     assert_eq!(status.code(), Some(1), "{output:?}");
     assert!(
@@ -285,7 +309,7 @@ fn uninitialized_shell_gets_a_runnable_activation_for_the_running_binary() {
         .command(Path::new("bash"))
         .args([
             "-c",
-            r#"set -eu; eval "$HOP_TEST_ACTIVATION"; hop -w a0; printf '%s\n' "$PWD""#,
+            r#"set -eu; eval "$HOP_TEST_ACTIVATION"; hop 2a0; printf '%s\n' "$PWD""#,
         ])
         .env("HOP_TEST_ACTIVATION", activation)
         .output()

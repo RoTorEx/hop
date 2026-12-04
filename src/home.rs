@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::registry::Scope;
+use crate::registry::Domain;
 
 pub struct Home {
     pub user: Option<PathBuf>,
@@ -63,25 +63,28 @@ impl Home {
             .then(|| directory.to_owned())
     }
 
-    pub fn default_scope(&self) -> Result<Scope, String> {
+    pub fn default_domain(&self) -> Result<Domain, String> {
         let path = self.directory.join("default-scope");
         match fs::read_to_string(&path) {
-            Ok(s) => Scope::from_name(s.trim()).ok_or_else(|| {
+            Ok(s) if s.trim() == "archive" => Err(
+                "Saved archive has no owner. Use --set-default-domain personal-archive or work-archive.".into(),
+            ),
+            Ok(s) => Domain::from_name(s.trim()).ok_or_else(|| {
                 format!(
-                    "Invalid scope in {}. Use --set-default-scope.",
+                    "Invalid domain in {}. Use --set-default-domain.",
                     path.display()
                 )
             }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Scope::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Domain::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
 
-    pub fn set_default_scope(&self, scope: Scope) -> io::Result<()> {
+    pub fn set_default_domain(&self, domain: Domain) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
         write_state(
             &self.directory.join("default-scope"),
-            format!("{}\n", scope.name()).as_bytes(),
+            format!("{}\n", domain.name()).as_bytes(),
         )
     }
 }

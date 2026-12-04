@@ -20,7 +20,7 @@ not change the action's result. Never treat an incomplete run as a successful
 operation or infer zero usage from missing logging coverage. Duration measures
 elapsed work, not time saved. Interactive jump searches emit a `project_search`
 event with `duration_ms`, a `default` or `frequent` mode, and a `selected` or
-`canceled` result. The timer covers the prompt and any selection retries.
+`canceled` result. One timer covers domain selection, the target prompt and any retries.
 `hop stats` summarizes these events across the retained segments. Destination
 paths and lifetime counts come from jump history.
 
