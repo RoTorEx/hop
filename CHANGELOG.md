@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-04
+
 - Open a domain's groups with a number such as `hop 1`. Use `-f` for `--frequent`, `-s` for `--favourites`, and `-fs` for ranked favourites.
 - Rename the `is_favourite` config key to `is_starred`.
 - Create an example registry with `hop init`. Existing configs are preserved on repeated runs and reinstalls.
