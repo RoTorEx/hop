@@ -50,7 +50,7 @@ items = [
 ]
 ```
 
-Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_starred`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Hop accepts `is_favourite` as an alias when reading older files. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
+Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_starred`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
 
 ### Migrate a version 5 installation
 

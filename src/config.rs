@@ -44,7 +44,6 @@ pub struct Section {
     #[serde(
         default,
         rename = "is_starred",
-        alias = "is_favourite",
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub is_favourite: bool,
@@ -67,7 +66,6 @@ pub struct ItemRecord {
     #[serde(
         default,
         rename = "is_starred",
-        alias = "is_favourite",
         skip_serializing_if = "std::ops::Not::not"
     )]
     is_favourite: bool,
@@ -340,17 +338,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_favourite_fields_serialize_as_starred() {
+    fn config_requires_starred_keys_for_roots_and_items() {
         let root = std::env::temp_dir();
         let text = format!(
-            "version=6\n[[sections]]\nroot={}\njump_root=true\nis_favourite=true\nitems=[{{path='repo', is_favourite=true}}]\n",
+            "version=6\n[[sections]]\nroot={}\njump_root=true\nis_starred=true\nitems=[{{path='repo', is_starred=true}}]\n",
             serde_json::json!(root),
         );
         let config = Config::parse(&text).unwrap();
         let canonical = toml::to_string(&config).unwrap();
         assert_eq!(canonical.matches("is_starred = true").count(), 2);
-        assert!(!canonical.contains("is_favourite"));
         Config::parse(&canonical).unwrap();
+        let legacy_root = text.replace("\nis_starred=", "\nis_favourite=");
+        let legacy_item = text.replace(", is_starred=", ", is_favourite=");
+        assert!(Config::parse(&legacy_root).is_err());
+        assert!(Config::parse(&legacy_item).is_err());
     }
 
     #[test]

@@ -5,7 +5,7 @@ Tracks real product and release progress.
 ## [Unreleased]
 
 - Open a domain's groups with a number such as `hop 1`. Use `-f` for `--frequent`, `-s` for `--favourites`, and `-fs` for ranked favourites.
-- Use `is_starred` to mark favourites in `config.toml`. Older registries can use `is_favourite` as an alias.
+- Rename the `is_favourite` config key to `is_starred`.
 - Create an example registry with `hop init`. Existing configs are preserved on repeated runs and reinstalls.
 
 ## [0.8.1] - 2026-12-04
