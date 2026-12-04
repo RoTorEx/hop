@@ -236,6 +236,11 @@ fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
     assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
     let json = ok(w.run(&["list", "--all-scopes", "--json"]));
     assert!(json.stderr.is_empty());
+    let verbose = ok(w.run(&["list", "--all-scopes", "--json", "-v"]));
+    assert_eq!(verbose.stdout, json.stdout);
+    let diagnostics = String::from_utf8_lossy(&verbose.stderr);
+    assert!(diagnostics.contains(&format!("Hop home: {}", home.display())));
+    assert!(diagnostics.contains("Registry: 8 of 9 destinations available"));
     let entries: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(entries.len(), 9);
     assert_eq!(
@@ -418,6 +423,13 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
         Path::new(&stdout(w.run(&["-fs", "1"]))),
         work.join("retired")
     );
+    let verbose = ok(w.run(&["-fsv", "1"]));
+    let target = work.join("retired");
+    assert!(
+        String::from_utf8_lossy(&verbose.stderr)
+            .contains(&format!("Selected: {}", target.display()))
+    );
+    assert_eq!(Path::new(&stdout(verbose)), target);
     assert_eq!(
         Path::new(&stdout(w.run_with_input(&["-fs"], "2\n"))),
         work.join("marked")
@@ -505,12 +517,14 @@ fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
 #[test]
 fn version_is_printed_on_stderr() {
     let w = Workspace::new();
-    let version = ok(w.run(&["-v"]));
-    assert!(version.stdout.is_empty());
-    assert_eq!(
-        version.stderr,
-        format!("Hop v{}\n", env!("CARGO_PKG_VERSION")).as_bytes()
-    );
+    for flag in ["-V", "--version"] {
+        let version = ok(w.run(&[flag]));
+        assert!(version.stdout.is_empty());
+        assert_eq!(
+            version.stderr,
+            format!("Hop v{}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+        );
+    }
 }
 
 #[test]
