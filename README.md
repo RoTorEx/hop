@@ -46,7 +46,7 @@ root = "/home/alex/workspace/company"
 jump_root = true
 items = [
     { path = "api", is_favourite = true },
-    { path = "services/worker", is_archived = true, is_favourite = false },
+    { path = "services/worker", is_archived = true },
 ]
 ```
 

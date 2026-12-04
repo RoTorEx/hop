@@ -1,19 +1,30 @@
 # Hop
 
-Hop lets someone working in bash, zsh or PowerShell choose a registered directory and enter it in their current shell. Agents can query the same registry from any working directory.
+Hop lets people jump to project directories by name or short code in bash, zsh, or PowerShell. Scripts and agents use the same registry to resolve a project path from any working directory.
 
 ## Registry and ownership
 
-The user owns one version 6 `config.toml` in the active Hop home. Its sections group absolute roots and relative item paths under Personal or Work. A registered destination can be marked archived or favourite. An item becomes available when its directory contains a `.git` marker. A section can also register its root as a shortcut to an existing directory. An unavailable entry keeps its name and membership.
+The user owns one version 6 `config.toml` in the active Hop home. Sections group absolute roots and relative item paths. The section scope records Personal or Work ownership. Archive status and favourite status are independent flags on each destination.
+
+Use a path string for an unmarked item. Use an inline record with `path` and the flags set to `true` for a marked item. Omitted `is_archived` and `is_favourite` fields default to `false`. A section can set the same flags for its registered root when `jump_root = true`.
+
+An item is available when its directory contains a `.git` file or directory. A registered root is available when its directory exists. An unavailable entry keeps its name and membership.
 
 Each destination belongs to one section. Registered ancestors and descendants must belong to the same section. The user edits registrations explicitly. Scanning reports local discoveries, and migration produces a preview of the old routing files.
 
 ## Navigation
 
-- Interactive navigation begins with a fixed domain number and then offers the groups in that domain. A direct code combines the domain, group and position. The favourite view keeps those codes, and the frequent view ranks available destinations by successful jumps.
+- `hop` opens the domain picker. The fixed numbers are `1` for Personal, `2` for Work, `3` for Personal Archive, and `4` for Work Archive. The selected domain shows its groups and destinations.
+- A direct code combines the domain, group, and position. `hop 2A1` jumps to the first item in Work group A, and `hop 2A0` jumps to that group's root. `hop A1` uses the default domain.
+- `-f` shows available favourites with their ordinary destination codes. `--frequent` ranks available destinations by completed jumps and can rank just the favourites when used with `-f`.
 - A destination name is shared across domains. When projects share a folder name, Hop uses distinguishing trailing folders. Moving a project while retaining its name preserves its count.
-- A successful jump means the shell completed its directory change. The bridge records that outcome. Selection, cancellation, copying and the Hop home shortcut have separate semantics.
-- Human output uses stderr. Scripts get a path from `hop path <name>` and registry records from `hop list --json`. File-only clients can read `config.toml` directly.
+- `hop -c A1` and `hop -c 2A1` copy the selected path. The shell bridge records a jump after it enters an item or group root. Copying, cancellation, and the Hop home shortcut leave jump counts intact.
+
+## Scripts and agents
+
+- Use `hop path <name>` when the caller needs one path. It treats the name literally, including command names and selectors. Success writes one absolute path to stdout. Unknown, ambiguous, and unavailable names return a nonzero status with empty stdout.
+- Use a filtered JSON list when the caller needs several destinations with their availability. `hop list work-archive --json` shows archived Work entries, and `hop -f list --json` shows favourites. `hop list --all-domains --json` returns the full registry.
+- JSON rows expose `name`, `path`, `scope`, `available`, and `jump_root`. For archived entries, `scope` is `archive`. Hop reads the flags internally and applies them when selecting a view. Human lists use stderr. File-only clients can read `config.toml` directly.
 
 ## Installation and data
 
