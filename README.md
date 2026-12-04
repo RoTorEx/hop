@@ -1,6 +1,6 @@
 # Hop
 
-Hop opens a registered project in your current bash, zsh or PowerShell session. Names work across all scopes. The interactive selector groups repositories by section, and the frequent view ranks them by completed jumps.
+Hop opens a registered project in your current bash, zsh or PowerShell session. Pick a domain and group interactively, or jump by a code such as `2A1`. Names work across domains. The frequent view ranks destinations by completed jumps.
 
 ## Install
 
@@ -24,7 +24,7 @@ For a custom self-contained install, pass `--dir` or set `HOP_INSTALL_DIR`. The 
 ./scripts/install.sh --source "$PWD" --dir "$HOME/.toolbelt/hop"
 ```
 
-The runtime chooses `HOP_HOME` first, then the running executable's own home if it is in `~/.hop/bin` or a marked installation's `bin`, then `~/.hop`. Use an absolute `HOP_HOME` when sharing an override across working directories. Each home owns its configuration, scope, history, bridge and logs.
+The runtime chooses `HOP_HOME` first, then the running executable's own home if it is in `~/.hop/bin` or a marked installation's `bin`, then `~/.hop`. Use an absolute `HOP_HOME` when sharing an override across working directories. Each home owns its configuration, default domain, history, bridge and logs.
 
 ## Registry
 
@@ -44,10 +44,13 @@ items = ["hop", "shelve"]
 scope = "work"
 root = "/home/alex/workspace/company"
 jump_root = true
-items = ["api", "services/worker"]
+items = [
+    { path = "api", is_favourite = true },
+    { path = "services/worker", is_archived = true, is_favourite = false },
+]
 ```
 
-Omitting `scope` selects Personal. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
+Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_favourite`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
 
 ### Migrate a version 5 installation
 
@@ -58,22 +61,27 @@ HOP_HOME="$HOME/.toolbelt/hop" "$HOME/construction_side/hop/target/release/hop" 
 HOP_HOME="$HOME/.toolbelt/hop" "$HOME/construction_side/hop/target/release/hop" migrate --output ./hop-v6-preview.toml
 ```
 
-Review the scan settings, section roots, scopes, items and root shortcuts. When ready, install the reviewed file as the chosen home's `config.toml` using your normal backup procedure. Keep write redirection away from the source settings file. The helper also accepts a single version 5 config. Earlier standalone configurations require manual conversion. Version 2 history and the default scope carry over separately.
+Review the scan settings, section roots, scopes, items and root shortcuts. When ready, install the reviewed file as the chosen home's `config.toml` using your normal backup procedure. Keep write redirection away from the source settings file. The helper also accepts a single version 5 config. Earlier standalone configurations require manual conversion. Version 2 history and the saved default carry over separately.
+
+For a legacy `scope = "archive"` section, choose `personal` or `work` and mark its archived records with `is_archived = true`. Until you classify it, its paths are available by name and in the full JSON registry. If the saved default was the old Archive, choose a new default with `hop --set-default-domain personal-archive` or `hop --set-default-domain work-archive`.
 
 ## Navigate
 
+The domain numbers are fixed. `1` is Personal, `2` is Work, `3` is Personal Archive, and `4` is Work Archive.
+
 | Command | Result |
 | --- | --- |
-| `hop` / `hop list` | Select interactively or preview the current scope |
-| `hop A1` / `hop a0` | Enter the first item or the root of visible section A |
-| `hop repo-name` / `hop company/api` | Jump by name across scopes or distinguish a repeated name |
+| `hop` | Choose a domain, then enter a group and position such as `A1` |
+| `hop 2A1` / `hop 2A0` | Enter the first item or the root of group A in Work |
+| `hop A1` / `hop A0` | Enter the item or group root in the default domain |
+| `hop repo-name` / `hop company/api` | Jump by name across domains or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
-| `hop scopes` / `hop --set-default-scope work` | Inspect counts or choose the saved scope |
-| `hop -p` / `hop -w` / `hop -a` | Choose from Personal, Work, or Archive for this invocation |
-| `hop list --scope=archive` | Preview a different scope |
-| `hop --frequent` / `hop 1` | Choose by frequency or enter the highest-ranked destination |
-| `hop list --frequent` | Preview ranked destinations |
-| `hop -c A1` / `hop --copy-path A1` | Copy a destination with the platform clipboard utility |
+| `hop domains` / `hop --set-default-domain work` | Inspect domain counts or choose the default |
+| `hop list work` | Preview Work |
+| `hop -f` / `hop --favourites` | Select from favourites using their domain codes |
+| `hop --frequent` / `hop 1` | Choose a domain and rank by jumps, or jump to the highest-ranked item in the default domain |
+| `hop -f --frequent` | Rank favourites from all four domains by jumps |
+| `hop -c 2A1` / `hop --copy-path 2A1` | Copy the first Work path in group A |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
 The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
@@ -83,11 +91,12 @@ The grouped view shows the section letter once in its heading and a number by ea
 ```bash
 hop path list
 hop path A1
-hop list --json --all-scopes
-hop list --json --scope work
+hop list --json --all-domains
+hop list work --json
+hop list --favourites --json
 ```
 
-`path` takes a literal destination name, including command names and selectors. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Human lists use stderr.
+`path` takes a literal destination name, including command names and selectors such as `2A1`. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Archived destinations have `scope = "archive"` in JSON. `--all-scopes` is an alias for `--all-domains`. Human lists use stderr.
 
 For a file-only consumer, read `config.toml` directly. See the [benchmark report](docs/reports/lookup-benchmark.md).
 

@@ -2,14 +2,11 @@ use std::fmt::Display;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::Instant;
 
-use crate::registry::{Entry, Scope, Sector, label_for_index};
-use crate::usage;
+use crate::registry::{Domain, Entry, Registry, Sector, label_for_index};
 use clap::builder::styling::{AnsiColor, Style, Styles};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use serde_json::json;
 
 const BOLD: Style = Style::new().bold();
 const DIM: Style = Style::new().dimmed();
@@ -42,13 +39,7 @@ pub fn version_title(color: bool) -> String {
     )
 }
 
-fn heading(
-    out: &mut impl Write,
-    scope: Scope,
-    color: bool,
-    title: &str,
-    rule: &str,
-) -> io::Result<()> {
+fn heading(out: &mut impl Write, color: bool, title: impl Display, rule: &str) -> io::Result<()> {
     writeln!(
         out,
         "\n  {} {} {}\n",
@@ -57,11 +48,7 @@ fn heading(
         paint(color, DIM, format_args!("({VERSION})"))
     )?;
     let rule = paint(color, DIM, rule);
-    writeln!(
-        out,
-        "  {rule} {} {rule}",
-        paint(color, BLUE, format_args!("{title} ({})", scope.name()))
-    )
+    writeln!(out, "  {rule} {} {rule}", paint(color, BLUE, title))
 }
 
 fn parent_location(path: &Path, home: Option<&Path>) -> String {
@@ -79,11 +66,16 @@ fn parent_location(path: &Path, home: Option<&Path>) -> String {
 pub fn render(
     out: &mut impl Write,
     sectors: &[Sector],
-    scope: Scope,
+    domain: Domain,
     home: Option<&Path>,
     color: bool,
 ) -> io::Result<()> {
-    heading(out, scope, color, "Projects", "--------------")?;
+    heading(
+        out,
+        color,
+        format_args!("Projects ({})", domain.name()),
+        "--------------",
+    )?;
     for (i, section) in sectors.iter().enumerate() {
         let label = label_for_index(i);
         let name = section
@@ -115,14 +107,84 @@ pub fn render(
     writeln!(out)
 }
 
-pub fn render_frequent(
+pub(crate) fn render_domains(
     out: &mut impl Write,
-    rows: &[(&Entry, u64)],
-    scope: Scope,
+    registry: &Registry,
+    default: Option<Domain>,
+    color: bool,
+) -> io::Result<()> {
+    heading(out, color, "Domains", "--------------")?;
+    writeln!(
+        out,
+        "\n  {:<2} {:<16} {:>8} {:>9}  DEFAULT",
+        "#", "DOMAIN", "PROJECTS", "AVAILABLE"
+    )?;
+    for domain in Domain::ALL {
+        let items = registry
+            .in_domain(Some(domain))
+            .filter(|entry| !entry.jump_root);
+        let mut count = 0;
+        let mut available = 0;
+        for entry in items {
+            count += 1;
+            available += usize::from(entry.available);
+        }
+        let marker = if Some(domain) == default { "*" } else { "" };
+        writeln!(
+            out,
+            "  {}  {:<16} {count:>8} {available:>9}  {marker}",
+            paint(color, CYAN, domain.number()),
+            domain.name()
+        )?;
+    }
+    let legacy = registry
+        .entries
+        .iter()
+        .filter(|entry| entry.domain.is_none())
+        .count();
+    if legacy > 0 {
+        writeln!(
+            out,
+            "\nUnclassified archive: {legacy} destinations. Choose personal or work in config.toml and mark archived entries with is_archived = true."
+        )?;
+    }
+    writeln!(out)
+}
+
+pub(crate) fn render_favourites(
+    out: &mut impl Write,
+    rows: &[(String, &Entry)],
+    domain: Option<Domain>,
     home: Option<&Path>,
     color: bool,
 ) -> io::Result<()> {
-    heading(out, scope, color, "Frequent projects", "-----------")?;
+    let title = domain.map_or_else(
+        || "Favourite projects".to_owned(),
+        |domain| format!("Favourite projects ({})", domain.name()),
+    );
+    heading(out, color, title, "-----------")?;
+    writeln!(out)?;
+    let width = rows.iter().map(|(code, _)| code.len()).max().unwrap_or(0);
+    for (code, entry) in rows {
+        writeln!(
+            out,
+            "  {} {} {}",
+            paint(color, CYAN, format_args!("{code:>width$}")),
+            paint(color, GREEN, &entry.name),
+            paint(color, GRAY, parent_location(&entry.path, home))
+        )?;
+    }
+    writeln!(out)
+}
+
+pub fn render_frequent(
+    out: &mut impl Write,
+    rows: &[(&Entry, u64)],
+    title: &str,
+    home: Option<&Path>,
+    color: bool,
+) -> io::Result<()> {
+    heading(out, color, title, "-----------")?;
     writeln!(out)?;
     let position_width = rows.len().to_string().len();
     let jump_width = rows
@@ -146,55 +208,32 @@ pub fn render_frequent(
     writeln!(out)
 }
 
-pub fn prompt<'a>(
-    frequent: bool,
-    copy: bool,
+pub(crate) fn prompt<T>(
+    action: &str,
+    selector: &str,
     color: bool,
-    resolve: impl Fn(&str) -> Result<&'a Path, &'static str>,
-) -> Result<Option<&'a Path>, String> {
-    let start = (io::stdin().is_terminal() && !copy).then(Instant::now);
-    let mode = if frequent { "frequent" } else { "default" };
-    let selector = if frequent {
-        "<position>"
-    } else {
-        "<sector><position>"
-    };
+    resolve: impl Fn(&str) -> Result<T, &'static str>,
+) -> Result<Option<T>, String> {
     loop {
         eprint!(
             "  {} {} {}: ",
             paint(color, BLUE, ">"),
-            paint(color, BOLD, if copy { "copy" } else { "jump to" }),
+            paint(color, BOLD, action),
             paint(color, DIM, selector)
         );
         io::stderr().flush().map_err(|e| e.to_string())?;
         let input = read_choice().map_err(|e| format!("Cannot read selector: {e}"))?;
-        let selected = if input.is_empty() {
-            None
-        } else {
-            match resolve(&input) {
-                Ok(path) => Some(path),
-                Err(message) => {
-                    eprintln!(
-                        "  {} {}",
-                        paint(color, RED, "x"),
-                        paint(color, RED, message)
-                    );
-                    continue;
-                }
-            }
-        };
-        let result = if selected.is_some() {
-            "selected"
-        } else {
-            "canceled"
-        };
-        if let Some(start) = start {
-            usage::record_search(mode, result, start.elapsed());
+        if input.is_empty() {
+            return Ok(None);
         }
-        if selected.is_none() {
-            usage::event("project_selection", "canceled", json!({"mode":mode}));
+        match resolve(&input) {
+            Ok(value) => return Ok(Some(value)),
+            Err(message) => eprintln!(
+                "  {} {}",
+                paint(color, RED, "x"),
+                paint(color, RED, message)
+            ),
         }
-        return Ok(selected);
     }
 }
 
@@ -317,6 +356,7 @@ pub fn copy_path(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::Scope;
 
     #[test]
     fn grouped_and_frequent_views_style_names_locations_and_counts() {
@@ -328,14 +368,17 @@ mod tests {
             scope: Scope::Personal,
             available: true,
             jump_root: false,
+            domain: Some(Domain::Personal),
+            is_favourite: false,
             section_root: root.clone(),
         };
         let sections = [Sector {
             root: &root,
+            root_entry: None,
             items: vec![&entry],
         }];
         let mut buf = Vec::new();
-        render(&mut buf, &sections, Scope::Personal, Some(&home), true).unwrap();
+        render(&mut buf, &sections, Domain::Personal, Some(&home), true).unwrap();
         let menu = String::from_utf8(buf).unwrap();
         let sep = std::path::MAIN_SEPARATOR;
         for expected in [
@@ -355,7 +398,7 @@ mod tests {
         render_frequent(
             &mut buf,
             &[(&entry, 12)],
-            Scope::Personal,
+            "Frequent projects (personal)",
             Some(&home),
             true,
         )
@@ -364,7 +407,7 @@ mod tests {
         assert!(frequent.contains("\x1b[94mFrequent projects (personal)"));
         assert!(frequent.contains("\x1b[2m12 jumps"));
         let mut buf = Vec::new();
-        render(&mut buf, &sections, Scope::Personal, Some(&home), false).unwrap();
+        render(&mut buf, &sections, Domain::Personal, Some(&home), false).unwrap();
         let plain = String::from_utf8(buf).unwrap();
         assert!(!plain.contains('\x1b'));
         assert!(plain.contains(&format!("A.  dev-tools (~{sep}projects{sep})")));

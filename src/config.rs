@@ -30,15 +30,62 @@ pub struct Section {
     pub root: PathBuf,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub jump_root: bool,
-    pub items: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_archived: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_favourite: bool,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Item {
+    Path(PathBuf),
+    Record(ItemRecord),
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemRecord {
+    path: PathBuf,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_archived: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_favourite: bool,
+}
+
+impl Item {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Path(path) => path,
+            Self::Record(record) => &record.path,
+        }
+    }
+}
+
+pub(crate) struct Destination {
+    pub path: PathBuf,
+    pub jump_root: bool,
+    pub is_archived: bool,
+    pub is_favourite: bool,
 }
 
 impl Section {
-    pub fn destinations(&self) -> impl Iterator<Item = (PathBuf, bool)> + '_ {
+    pub(crate) fn destinations(&self) -> impl Iterator<Item = Destination> + '_ {
         self.jump_root
-            .then(|| (self.root.clone(), true))
+            .then(|| Destination {
+                path: self.root.clone(),
+                jump_root: true,
+                is_archived: self.is_archived,
+                is_favourite: self.is_favourite,
+            })
             .into_iter()
-            .chain(self.items.iter().map(|item| (self.root.join(item), false)))
+            .chain(self.items.iter().map(|item| Destination {
+                path: self.root.join(item.path()),
+                jump_root: false,
+                is_archived: matches!(item, Item::Record(record) if record.is_archived),
+                is_favourite: matches!(item, Item::Record(record) if record.is_favourite),
+            }))
     }
 }
 
@@ -106,7 +153,13 @@ impl Config {
                     section.root.display()
                 ));
             }
-            for item in &section.items {
+            if !section.jump_root && (section.is_archived || section.is_favourite) {
+                return Err(format!(
+                    "Section root flags require jump_root = true: {}",
+                    section.root.display()
+                ));
+            }
+            for item in section.items.iter().map(Item::path) {
                 if !item.components().any(|c| matches!(c, Component::Normal(_)))
                     || !item
                         .components()
@@ -118,7 +171,8 @@ impl Config {
                     ));
                 }
             }
-            for (path, _) in section.destinations() {
+            for destination in section.destinations() {
+                let path = destination.path;
                 let resolved = identity(&path);
                 for key in std::iter::once(&path).chain(Some(&resolved).filter(|&p| p != &path)) {
                     if owners.insert(key.clone(), i).is_some() {

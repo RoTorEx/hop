@@ -2,16 +2,20 @@
 
 ## Which entries appear
 
-A version 6 section has an absolute root, a list of relative descendant items, an optional `jump_root`, and a scope that defaults to Personal. The three scopes are Personal, Work and Archive. Hop validates ownership across all scopes before exposing a view. Two sections cannot share a root or a destination. A registered ancestor may contain another registered destination within its own section. Existing filesystem aliases participate in these checks.
+A version 6 section has an absolute root, a list of relative descendant items, an optional `jump_root`, and a `scope` of `personal` or `work`. The scope defaults to Personal. Each item can be a path string or a record with `path`, `is_archived`, and `is_favourite`. Both flags default to false. The same flags on a section apply to its registered root when `jump_root = true`. Hop validates ownership across the full registry before exposing a view. Two sections cannot share a root or a destination. A registered ancestor may contain another registered destination within its own section. Existing filesystem aliases participate in these checks.
 
-Navigation only probes saved paths. An item needs a `.git` file or directory. A section appears in the grouped view when it has an available item or an available registered root. Hop assigns consecutive labels to these sections. Set `jump_root = true` to register the root for literal lookup, JSON lists, and the frequent view. Offline entries remain registered and participate in naming. `hop list --json` includes offline entries and their availability.
+Navigation only probes saved paths. An item needs a `.git` file or directory. A group appears in a domain when its section has an available item or an available registered root in that domain. A section with both active and archived items can appear in both domains for its scope. Set `jump_root = true` to register the root once for literal lookup, JSON lists, favourites and the frequent view. Offline entries remain registered and participate in naming. JSON lists include offline entries and their availability.
+
+Entries in old `scope = "archive"` sections have no specified owner. Their original paths are available by name and through `hop list --all-domains --json`. `hop domains` reports the unclassified entries. Assign a known scope and add `is_archived = true` to each archived record, including a registered root when applicable.
 
 ## Choosing a destination
 
-- Section roots sort by their full paths. Items sort by relative path, with numeric runs in natural order. The first item in section A is A1. Sector labels continue through Z, AA and AB. A0 selects the directory of section A whenever that section appears in the grouped view and its root exists.
-- `hop --frequent` uses numeric positions starting at 1. All available items and enabled roots in the active scope sort by descending jumps and then by natural full path. A numeric argument is a frequent position.
-- A direct name resolves across all three scopes. The shortest distinguishing trailing path identifies duplicate folder names. Hop accepts an exact match or one unique case-insensitive match. `hop path list`, `hop path A1` and `hop path 12` treat the argument as a literal destination name.
-- `hop --scope=work` or `hop --scope work` overrides the stored default for a single invocation. The shortcuts `-p`, `-w`, and `-a` select Personal, Work, and Archive. Use one scope option per invocation. `hop --set-default-scope work` writes `default-scope` in the current home. `hop scopes` marks the default and counts registered and available repository items. Root shortcuts are separate from these counts.
+- The first menu always shows the fixed domain numbers. `1` is Personal, `2` is Work, `3` is Personal Archive, and `4` is Work Archive. An empty domain keeps its number and can be retried from the first prompt.
+- Within a domain, group roots sort by full path. Items sort by relative path with numeric runs in natural order. The first item in group A is A1, and group labels continue through Z, AA and AB. A0 enters the physical root of a visible group. A compact domain code such as `2A1` or `4AA0` selects directly. A group selector such as `A1` uses the saved default domain.
+- `hop -f` opens available favourites from all domains. Each displayed favourite uses the code from its ordinary domain list. A marked root appears with position zero. A direct group code combined with `-f` selects a marked destination.
+- `hop --frequent` opens the domain picker and then ranks its available destinations by descending successful jumps and natural full path. `hop -f --frequent` ranks available favourites across domains. A numeric argument such as `hop 1` is a frequent position in the default domain, or in the favourites ranking with `-f`.
+- A direct name is resolved across the full registry. The shortest distinguishing trailing path identifies duplicate folder names. Hop accepts an exact match or one unique case-insensitive match. `hop path list`, `hop path A1` and `hop path 2A1` treat the argument as a literal destination name.
+- `hop --set-default-domain work` writes `default-scope` in the current home. `hop domains` marks the default and counts registered and available repository items. Root shortcuts are separate from these counts. Select a new default explicitly if the saved value was the old Archive.
 - Enter submits a selector. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace removes one character and Ctrl+U clears the input. Invalid selections can be retried. Piped selectors use newline-delimited input.
 
 ## Recording jumps
@@ -20,7 +24,7 @@ Navigation only probes saved paths. An item needs a `.git` file or directory. A 
 
 A shell bridge records only after entering the selected directory. Failed changes, raw binary lookups, copying a path, cancellation and jumping to the Hop home add zero to history. An exclusive file lock and an atomic replacement serialize writers. Counts saturate at the maximum unsigned 64-bit value.
 
-`hop stats` shows totals, individual histories and average interactive search times from retained events. Separate samples cover grouped and frequent views, selection and cancellation. The timer spans invalid attempts in the same prompt. Piped input, direct lookups and clipboard actions do not produce timing samples.
+`hop stats` shows totals, individual histories and average interactive search times from retained events. Separate samples cover grouped and frequent views, selection and cancellation. One sample covers the full interactive search, including domain selection and retries. Piped input, direct lookups and clipboard actions do not produce timing samples.
 
 ## Discovery
 

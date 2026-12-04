@@ -1,16 +1,17 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::cli::{Action, Cli};
 use crate::config::{self, Config};
 use crate::history;
 use crate::home::Home;
-use crate::registry::{self, Entry, Registry, Scope};
+use crate::registry::{self, Domain, Entry, Registry};
 use crate::{scan, shell, ui, update, usage};
 use serde_json::json;
 
 pub fn run(args: Cli) -> Result<u8, String> {
-    let scope_override = args.validate()?;
+    args.validate()?;
     if args.shell_init {
         let path = match std::env::var_os("HOP_SHELL_BINARY").filter(|p| !p.is_empty()) {
             Some(binary) => PathBuf::from(binary),
@@ -27,9 +28,9 @@ pub fn run(args: Cli) -> Result<u8, String> {
         return Ok(0);
     }
     let home = Home::current(args.record_from.as_deref())?;
-    if let Some(scope) = args.set_default_scope {
-        home.set_default_scope(scope).map_err(|e| e.to_string())?;
-        eprintln!("Default scope: {}", scope.name());
+    if let Some(domain) = args.set_default_domain {
+        home.set_default_domain(domain).map_err(|e| e.to_string())?;
+        eprintln!("Default domain: {}", domain.name());
         return Ok(0);
     }
     usage::init("hop", home.directory.join("logs/events.jsonl"));
@@ -87,49 +88,41 @@ pub fn run(args: Cli) -> Result<u8, String> {
             return emit(&home.directory, &args);
         }
         Some(Action::Path { name }) => println!("{}", registry()?.lookup(name)?.display()),
-        Some(Action::Scopes) => scopes(&registry()?, home.default_scope()?),
+        Some(Action::Domains) => {
+            show_domains(&home, &registry()?, !args.no_color && ui::color_enabled())?
+        }
         Some(Action::List {
+            domain,
             json: true,
-            all_scopes,
+            all_domains,
         }) => {
-            let scope = if *all_scopes {
-                None
-            } else {
-                Some(active_scope(&home, scope_override)?)
-            };
+            let domain = list_domain(&home, *domain, args.favourites || *all_domains)?;
             let registry = registry()?;
-            let entries: Vec<_> = registry.in_scope(scope).collect();
+            let entries: Vec<_> = view_entries(&registry, domain, args.favourites).collect();
             let mut out = io::stdout().lock();
             serde_json::to_writer(&mut out, &entries).map_err(|e| e.to_string())?;
             writeln!(out).map_err(|e| e.to_string())?;
         }
         None | Some(Action::List { json: false, .. }) => {
-            return navigate(&home, &registry()?, &args, scope_override);
+            return navigate(&home, &registry()?, &args);
         }
     }
     Ok(0)
 }
 
-fn scopes(registry: &Registry, default: Scope) {
-    eprintln!(
-        "{:<8} {:>8} {:>9}  DEFAULT",
-        "SCOPE", "PROJECTS", "AVAILABLE"
-    );
-    for scope in Scope::ALL {
-        let items = registry.in_scope(Some(scope)).filter(|e| !e.jump_root);
-        let (mut count, mut available) = (0, 0);
-        for entry in items {
-            count += 1;
-            available += usize::from(entry.available);
-        }
-        let marker = if scope == default { "*" } else { "" };
-        eprintln!(
-            "{:<8} {:>8} {:>9}  {marker}",
-            scope.name(),
-            count,
-            available
-        );
+fn show_domains(home: &Home, registry: &Registry, color: bool) -> Result<(), String> {
+    let default = home.default_domain();
+    ui::render_domains(
+        &mut io::stderr().lock(),
+        registry,
+        default.as_ref().ok().copied(),
+        color,
+    )
+    .map_err(|e| e.to_string())?;
+    if let Err(message) = default {
+        eprintln!("{message}");
     }
+    Ok(())
 }
 
 fn record(home: &Home, path: &Path) -> Result<(), String> {
@@ -184,87 +177,187 @@ fn stats(home: &Home) -> Result<(), String> {
     Ok(())
 }
 
-fn active_scope(home: &Home, scope: Option<Scope>) -> Result<Scope, String> {
-    scope.map_or_else(|| home.default_scope(), Ok)
+fn list_domain(home: &Home, domain: Option<Domain>, all: bool) -> Result<Option<Domain>, String> {
+    if all || domain.is_some() {
+        Ok(domain)
+    } else {
+        home.default_domain().map(Some)
+    }
 }
 
-fn navigate(
-    home: &Home,
+fn view_entries(
     registry: &Registry,
-    args: &Cli,
-    scope_override: Option<Scope>,
-) -> Result<u8, String> {
-    // Compact selectors are reserved. A spaced argument can be a registered name.
+    domain: Option<Domain>,
+    favourites: bool,
+) -> impl Iterator<Item = &Entry> {
+    registry
+        .in_domain(domain)
+        .filter(move |entry| !favourites || (entry.is_favourite && entry.domain.is_some()))
+}
+
+fn select_target<'a>(
+    home: &Home,
+    registry: &'a Registry,
+    raw: &str,
+    favourites: bool,
+) -> Result<&'a Path, String> {
+    let target = raw.trim();
+    if let Some((domain, selector)) = registry::domain_selector(target) {
+        return registry::select(&registry.sectors(domain), selector, favourites)
+            .map_err(str::to_owned);
+    }
+
+    // Reserve compact selectors and try spaced names before interpreting them as selectors.
     let name_candidate = |input: &str| {
         !position_shaped(input)
             && (input.contains(char::is_whitespace) || !registry::selector_shaped(input))
     };
-    if let Some(raw) = args.target.as_deref().filter(|s| name_candidate(s)) {
-        if let Some(path) = registry.find(raw)? {
-            return emit(path, args);
+    for candidate in [raw, target]
+        .into_iter()
+        .filter(|input| name_candidate(input))
+    {
+        if let Some(entry) = registry.find(candidate)? {
+            return if favourites && !(entry.is_favourite && entry.domain.is_some()) {
+                Err("Destination is not a favourite".into())
+            } else {
+                Ok(&entry.path)
+            };
         }
-        let trimmed = raw.trim();
-        if raw != trimmed && name_candidate(trimmed) {
-            if let Some(path) = registry.find(trimmed)? {
-                return emit(path, args);
-            }
-        }
-        if !position_shaped(trimmed) && !registry::selector_shaped(trimmed) {
-            return Err(format!("Unknown destination: {raw}"));
+        if raw == target {
+            break;
         }
     }
-    let target = args.target.as_deref().map(str::trim);
-    let numeric = target.is_some_and(position_shaped);
-    let scope = active_scope(home, scope_override)?;
+    if position_shaped(target) {
+        let domain = list_domain(home, None, favourites)?;
+        let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
+        let rows = history::ranked(view_entries(registry, domain, favourites), &history);
+        return position(&rows, target).map_err(str::to_owned);
+    }
+    if registry::selector_shaped(target) {
+        let sectors = registry.sectors(home.default_domain()?);
+        return registry::select(&sectors, target, favourites).map_err(str::to_owned);
+    }
+    Err(format!("Unknown destination: {raw}"))
+}
+
+fn domain_prompt(home: &Home, registry: &Registry, color: bool) -> Result<Option<Domain>, String> {
+    show_domains(home, registry, color)?;
+    if !registry
+        .entries
+        .iter()
+        .any(|entry| entry.available && entry.domain.is_some())
+    {
+        return Err("No available destinations in any domain".into());
+    }
+    ui::prompt("choose domain", "<number>", color, |input| {
+        let domain = Domain::from_number(input).ok_or("Expected a domain number from 1 to 4")?;
+        registry
+            .in_domain(Some(domain))
+            .any(|entry| entry.available)
+            .then_some(domain)
+            .ok_or("No available destinations in this domain")
+    })
+}
+
+fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> {
+    if let Some(target) = args.target.as_deref() {
+        return emit(
+            select_target(home, registry, target, args.favourites)?,
+            args,
+        );
+    }
     let color = !args.no_color && ui::color_enabled();
     let list = args.command.is_some();
-    let selected = if args.frequent || numeric {
-        let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
-        let rows = history::ranked(registry, scope, &history);
-        if let Some(t) = target {
-            Some(position(&rows, t)?)
-        } else {
-            ui::render_frequent(
-                &mut io::stderr().lock(),
-                &rows,
-                scope,
-                home.user.as_deref(),
-                color,
-            )
-            .map_err(|e| e.to_string())?;
-            if list {
-                return Ok(0);
-            }
-            if rows.is_empty() {
-                return Err(format!("No available {} destinations", scope.name()));
-            }
-            ui::prompt(true, args.copy_path, color, |s| position(&rows, s))?
-        }
-    } else {
-        let sectors = registry.sectors(scope);
-        if let Some(t) = target {
-            Some(registry::select(&sectors, t)?)
-        } else {
-            ui::render(
-                &mut io::stderr().lock(),
-                &sectors,
-                scope,
-                home.user.as_deref(),
-                color,
-            )
-            .map_err(|e| e.to_string())?;
-            if list {
-                return Ok(0);
-            }
-            if sectors.is_empty() {
-                return Err(format!("No available {} destinations", scope.name()));
-            }
-            ui::prompt(false, args.copy_path, color, |s| {
-                registry::select(&sectors, s)
-            })?
-        }
+    let start = (!list && !args.copy_path && io::stdin().is_terminal()).then(Instant::now);
+    let domain = match args.command {
+        Some(Action::List { domain, .. }) => list_domain(home, domain, args.favourites)?,
+        None if args.favourites => None,
+        None => domain_prompt(home, registry, color)?,
+        _ => unreachable!("only list and jump commands browse"),
     };
-    selected.map_or(Ok(1), |p| emit(p, args))
+    let selected = if domain.is_none() && !args.favourites {
+        None
+    } else {
+        browse(home, registry, args, domain, list, color)?
+    };
+    if list {
+        return Ok(0);
+    }
+    let mode = if args.frequent { "frequent" } else { "default" };
+    if let Some(start) = start {
+        let result = if selected.is_some() {
+            "selected"
+        } else {
+            "canceled"
+        };
+        usage::record_search(mode, result, start.elapsed());
+    }
+    if selected.is_none() {
+        usage::event("project_selection", "canceled", json!({"mode":mode}));
+    }
+    selected.map_or(Ok(1), |path| emit(path, args))
+}
+
+fn browse<'a>(
+    home: &Home,
+    registry: &'a Registry,
+    args: &Cli,
+    domain: Option<Domain>,
+    list: bool,
+    color: bool,
+) -> Result<Option<&'a Path>, String> {
+    let user = home.user.as_deref();
+    let action = if args.copy_path { "copy" } else { "jump to" };
+    if args.frequent {
+        let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
+        let rows = history::ranked(view_entries(registry, domain, args.favourites), &history);
+        let title = if args.favourites {
+            "Frequent favourites"
+        } else {
+            "Frequent projects"
+        };
+        let title = domain.map_or_else(|| title.to_owned(), |d| format!("{title} ({})", d.name()));
+        ui::render_frequent(&mut io::stderr().lock(), &rows, &title, user, color)
+            .map_err(|e| e.to_string())?;
+        if list {
+            return Ok(None);
+        }
+        if rows.is_empty() {
+            return Err("No available destinations in this view".into());
+        }
+        return ui::prompt(action, "<position>", color, |input| position(&rows, input));
+    }
+
+    if args.favourites {
+        let rows = registry.favourite_rows(domain);
+        ui::render_favourites(&mut io::stderr().lock(), &rows, domain, user, color)
+            .map_err(|e| e.to_string())?;
+        if list {
+            return Ok(None);
+        }
+        if rows.is_empty() {
+            return Err(
+                "No available favourites. Mark entries with is_favourite = true in config.toml."
+                    .into(),
+            );
+        }
+        return ui::prompt(action, "<domain><sector><position>", color, |input| {
+            let (domain, selector) =
+                registry::domain_selector(input).ok_or("Expected a favourite code such as 2A1")?;
+            registry::select(&registry.sectors(domain), selector, true)
+        });
+    }
+
+    let domain = domain.expect("grouped view has a domain");
+    let sectors = registry.sectors(domain);
+    ui::render(&mut io::stderr().lock(), &sectors, domain, user, color)
+        .map_err(|e| e.to_string())?;
+    if list {
+        return Ok(None);
+    }
+    ui::prompt(action, "<sector><position>", color, |input| {
+        registry::select(&sectors, input, false)
+    })
 }
 
 fn position_shaped(target: &str) -> bool {

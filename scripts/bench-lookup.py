@@ -46,8 +46,13 @@ def config_locations(contents):
         root = Path(section["root"])
         scope = section.get("scope", "personal")
         if section.get("jump_root"):
-            entries.append((root, scope, True))
-        entries.extend((root / item, scope, False) for item in section["items"])
+            entries.append((root, "archive" if section.get("is_archived") else scope, True))
+        for item in section["items"]:
+            if isinstance(item, str):
+                entries.append((root / item, scope, False))
+            else:
+                item_scope = "archive" if item.get("is_archived") else scope
+                entries.append((root / item["path"], item_scope, False))
     suffixes = {}
     counts = Counter()
     for path, _, _ in entries:

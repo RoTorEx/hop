@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scope {
     #[default]
@@ -24,10 +24,65 @@ impl Scope {
             Self::Archive => "archive",
         }
     }
+}
 
-    #[must_use]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+#[repr(u8)]
+pub enum Domain {
+    #[default]
+    #[value(alias = "1")]
+    Personal = 1,
+    #[value(alias = "2")]
+    Work = 2,
+    #[value(alias = "3")]
+    PersonalArchive = 3,
+    #[value(alias = "4")]
+    WorkArchive = 4,
+}
+
+impl Domain {
+    pub const ALL: [Self; 4] = [
+        Self::Personal,
+        Self::Work,
+        Self::PersonalArchive,
+        Self::WorkArchive,
+    ];
+
+    pub fn number(self) -> u8 {
+        self as u8
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Work => "work",
+            Self::PersonalArchive => "personal-archive",
+            Self::WorkArchive => "work-archive",
+        }
+    }
+
     pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|scope| scope.name() == name)
+        Self::ALL.into_iter().find(|domain| domain.name() == name)
+    }
+
+    pub(crate) fn from_number(input: &str) -> Option<Self> {
+        match input {
+            "1" => Some(Self::Personal),
+            "2" => Some(Self::Work),
+            "3" => Some(Self::PersonalArchive),
+            "4" => Some(Self::WorkArchive),
+            _ => None,
+        }
+    }
+
+    fn for_entry(scope: Scope, archived: bool) -> Option<Self> {
+        match (scope, archived) {
+            (Scope::Personal, false) => Some(Self::Personal),
+            (Scope::Work, false) => Some(Self::Work),
+            (Scope::Personal, true) => Some(Self::PersonalArchive),
+            (Scope::Work, true) => Some(Self::WorkArchive),
+            (Scope::Archive, _) => None,
+        }
     }
 }
 
@@ -41,6 +96,10 @@ pub struct Entry {
     pub available: bool,
     pub jump_root: bool,
     #[serde(skip)]
+    pub domain: Option<Domain>,
+    #[serde(skip)]
+    pub is_favourite: bool,
+    #[serde(skip)]
     pub section_root: PathBuf,
 }
 
@@ -52,6 +111,7 @@ pub struct Registry {
 
 pub struct Sector<'a> {
     pub root: &'a Path,
+    pub root_entry: Option<&'a Entry>,
     pub items: Vec<&'a Entry>,
 }
 
@@ -61,24 +121,33 @@ impl Registry {
         sections.sort_by(|a, b| compare_paths(&a.root, &b.root));
         let paths: Vec<_> = sections
             .iter()
-            .flat_map(|s| s.destinations().map(|(p, _)| p))
+            .flat_map(|s| s.destinations().map(|destination| destination.path))
             .collect();
         let mut names = destination_names(&paths);
         let mut entries = Vec::with_capacity(paths.len());
         for section in sections {
             let mut destinations: Vec<_> = section.destinations().collect();
-            destinations.sort_by(|(a, _), (b, _)| compare_paths(a, b));
-            entries.extend(destinations.into_iter().map(|(path, jump_root)| Entry {
-                name: names[&path].clone(),
-                available: if jump_root {
-                    path.is_dir()
-                } else {
-                    path.join(".git").exists()
-                },
-                path,
-                scope: section.scope,
-                jump_root,
-                section_root: section.root.clone(),
+            destinations.sort_by(|a, b| compare_paths(&a.path, &b.path));
+            entries.extend(destinations.into_iter().map(|destination| {
+                let path = destination.path;
+                Entry {
+                    name: names[&path].clone(),
+                    available: if destination.jump_root {
+                        path.is_dir()
+                    } else {
+                        path.join(".git").exists()
+                    },
+                    path,
+                    scope: if destination.is_archived {
+                        Scope::Archive
+                    } else {
+                        section.scope
+                    },
+                    jump_root: destination.jump_root,
+                    domain: Domain::for_entry(section.scope, destination.is_archived),
+                    is_favourite: destination.is_favourite,
+                    section_root: section.root.clone(),
+                }
             }));
             // Use the full path for roots without a registered destination name.
             names
@@ -88,18 +157,19 @@ impl Registry {
         Self { entries, names }
     }
 
-    pub fn in_scope(&self, scope: Option<Scope>) -> impl Iterator<Item = &Entry> {
+    pub fn in_domain(&self, domain: Option<Domain>) -> impl Iterator<Item = &Entry> {
         self.entries
             .iter()
-            .filter(move |entry| scope.is_none_or(|s| entry.scope == s))
+            .filter(move |entry| domain.is_none_or(|value| entry.domain == Some(value)))
     }
 
     pub fn lookup(&self, name: &str) -> Result<&Path, String> {
         self.find(name)?
+            .map(|entry| entry.path.as_path())
             .ok_or_else(|| format!("Unknown destination: {name}"))
     }
 
-    pub(crate) fn find(&self, name: &str) -> Result<Option<&Path>, String> {
+    pub(crate) fn find(&self, name: &str) -> Result<Option<&Entry>, String> {
         let exact = self.entries.iter().find(|e| e.name == name);
         let entry = if let Some(entry) = exact {
             entry
@@ -134,7 +204,7 @@ impl Registry {
             }
         };
         if entry.available {
-            Ok(Some(&entry.path))
+            Ok(Some(entry))
         } else {
             Err(format!(
                 "{} is registered but unavailable: {}",
@@ -144,24 +214,45 @@ impl Registry {
         }
     }
 
-    pub fn sectors(&self, scope: Scope) -> Vec<Sector<'_>> {
+    pub fn sectors(&self, domain: Domain) -> Vec<Sector<'_>> {
         let mut sectors: Vec<Sector> = Vec::new();
-        for entry in self.in_scope(Some(scope)).filter(|e| e.available) {
+        for entry in self.in_domain(Some(domain)).filter(|e| e.available) {
             if sectors.last().is_none_or(|s| s.root != entry.section_root) {
                 sectors.push(Sector {
                     root: &entry.section_root,
+                    root_entry: None,
                     items: Vec::new(),
                 });
             }
-            if !entry.jump_root {
-                sectors
-                    .last_mut()
-                    .expect("current section")
-                    .items
-                    .push(entry);
+            let sector = sectors.last_mut().expect("current section");
+            if entry.jump_root {
+                sector.root_entry = Some(entry);
+            } else {
+                sector.items.push(entry);
             }
         }
         sectors
+    }
+
+    pub(crate) fn favourite_rows(&self, domain: Option<Domain>) -> Vec<(String, &Entry)> {
+        let mut rows = Vec::new();
+        for domain in Domain::ALL
+            .into_iter()
+            .filter(|value| domain.is_none_or(|domain| domain == *value))
+        {
+            for (group, sector) in self.sectors(domain).into_iter().enumerate() {
+                let prefix = format!("{}{}", domain.number(), label_for_index(group));
+                if let Some(root) = sector.root_entry.filter(|entry| entry.is_favourite) {
+                    rows.push((format!("{prefix}0"), root));
+                }
+                for (index, entry) in sector.items.into_iter().enumerate() {
+                    if entry.is_favourite {
+                        rows.push((format!("{prefix}{}", index + 1), entry));
+                    }
+                }
+            }
+        }
+        rows
     }
 }
 
@@ -173,7 +264,18 @@ pub fn selector_shaped(target: &str) -> bool {
         && label.bytes().all(|c| c.is_ascii_alphabetic())
 }
 
-pub fn select<'a>(sectors: &[Sector<'a>], input: &str) -> Result<&'a Path, &'static str> {
+pub(crate) fn domain_selector(input: &str) -> Option<(Domain, &str)> {
+    let (number, selector) = input.split_at_checked(1)?;
+    let domain = Domain::from_number(number)?;
+    (selector_shaped(selector) && !selector.contains(char::is_whitespace))
+        .then_some((domain, selector))
+}
+
+pub fn select<'a>(
+    sectors: &[Sector<'a>],
+    input: &str,
+    favourites: bool,
+) -> Result<&'a Path, &'static str> {
     let input = input.trim();
     let split = input
         .find(|c: char| !c.is_ascii_alphabetic())
@@ -188,15 +290,21 @@ pub fn select<'a>(sectors: &[Sector<'a>], input: &str) -> Result<&'a Path, &'sta
     let position = position
         .parse::<usize>()
         .map_err(|_| "Expected a selector such as A1")?;
-    match position.checked_sub(1) {
-        Some(i) => sector
-            .items
-            .get(i)
-            .map(|p| p.path.as_path())
-            .ok_or("No such project"),
-        None if sector.root.is_dir() => Ok(sector.root),
-        None => Err("Section root is unavailable"),
+    let (path, is_favourite) = match position.checked_sub(1) {
+        Some(i) => {
+            let entry = sector.items.get(i).ok_or("No such project")?;
+            (entry.path.as_path(), entry.is_favourite)
+        }
+        None if sector.root.is_dir() => (
+            sector.root,
+            sector.root_entry.is_some_and(|entry| entry.is_favourite),
+        ),
+        None => return Err("Section root is unavailable"),
+    };
+    if favourites && !is_favourite {
+        return Err("Destination is not a favourite");
     }
+    Ok(path)
 }
 
 fn destination_names(paths: &[PathBuf]) -> DestinationNames {

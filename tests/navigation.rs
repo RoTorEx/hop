@@ -1,8 +1,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::SystemTime,
 };
 
@@ -51,6 +52,24 @@ impl Workspace {
 
     fn run_binary(&self, binary: &Path, args: &[&str]) -> std::process::Output {
         self.command(binary).args(args).output().unwrap()
+    }
+
+    fn run_with_input(&self, args: &[&str], input: &str) -> std::process::Output {
+        let mut child = self
+            .command(Path::new(env!("CARGO_BIN_EXE_hop")))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
     }
 }
 
@@ -148,11 +167,15 @@ fn install_test_binary(path: &Path) {
 }
 
 fn routes(root: &Path, scope: &str, jump_root: bool, items: &[&str]) -> String {
+    let items = serde_json::json!(items).to_string();
+    format!("{}jump_root={jump_root}\n", section(root, scope, &items))
+}
+
+fn section(root: &Path, scope: &str, items: &str) -> String {
     format!(
-        "[[sections]]\nscope={}\nroot={}\njump_root={jump_root}\nitems={}\n",
+        "[[sections]]\nscope={}\nroot={}\nitems={items}\n",
         serde_json::json!(scope),
-        serde_json::json!(root),
-        serde_json::json!(items)
+        serde_json::json!(root)
     )
 }
 
@@ -164,7 +187,7 @@ fn save(home: &Path, sections: &[String]) -> PathBuf {
 }
 
 #[test]
-fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
+fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
     let p = w.0.join("personal");
@@ -190,12 +213,9 @@ fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
     );
     let original = fs::read(&config).unwrap();
     assert_eq!(stdout(w.run(&["a1"])), p.join("12").to_str().unwrap());
+    assert_eq!(stdout(w.run(&["2a0"])), work.to_str().unwrap());
     assert_eq!(
-        stdout(w.run(&["--scope=work", "A0"])),
-        work.to_str().unwrap()
-    );
-    assert_eq!(
-        stdout(w.run(&["--scope", "work", "RePo-2"])),
+        stdout(w.run(&["RePo-2"])),
         p.join("repo-2").to_str().unwrap()
     );
     for name in ["A1", "12", "list"] {
@@ -224,13 +244,9 @@ fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
     );
     assert!(entries.iter().all(|e| e.as_object().unwrap().len() == 5));
     assert_eq!(
-        serde_json::from_str::<Vec<serde_json::Value>>(&stdout(w.run(&[
-            "--scope=work",
-            "list",
-            "--json"
-        ])))
-        .unwrap()
-        .len(),
+        serde_json::from_str::<Vec<serde_json::Value>>(&stdout(w.run(&["list", "work", "--json"])))
+            .unwrap()
+            .len(),
         2
     );
     let list = ok(w.run(&["list"]));
@@ -243,49 +259,158 @@ fn single_registry_drives_jumps_literal_lookup_and_scoped_json() {
 }
 
 #[test]
-fn zero_selects_the_visible_section_root_in_every_scope() {
+fn direct_selectors_and_lists_partition_items_into_four_domains() {
     let w = Workspace::new();
+    let home = w.0.join(".hop");
     let personal = w.0.join("personal");
     let work = personal.join("work");
-    let archive = personal.join("archive");
-    let sections = [
-        ("personal", &personal),
-        ("work", &work),
-        ("archive", &archive),
-    ];
-    let routes = sections.map(|(scope, root)| {
+    let legacy = w.0.join("legacy");
+    let mixed = r#"["repo", {path = "retired", is_archived = true}]"#;
+    for root in [&personal, &work] {
         fs::create_dir_all(root.join("repo/.git")).unwrap();
+        fs::create_dir_all(root.join("retired/.git")).unwrap();
+    }
+    let legacy_repo = legacy.join("legacy-repo");
+    fs::create_dir_all(legacy_repo.join(".git")).unwrap();
+    let config = save(
+        &home,
+        &[
+            routes(&legacy, "archive", true, &["legacy-repo"]),
+            section(&personal, "personal", mixed),
+            section(&work, "work", mixed),
+        ],
+    );
+    let original = fs::read(&config).unwrap();
+
+    for (number, domain, root, item, scope) in [
+        ("1", "personal", &personal, "repo", "personal"),
+        ("2", "work", &work, "repo", "work"),
+        ("3", "personal-archive", &personal, "retired", "archive"),
+        ("4", "work-archive", &work, "retired", "archive"),
+    ] {
+        assert_eq!(Path::new(&stdout(w.run(&[&format!("{number}a0")]))), root);
+        let expected = root.join(item);
+        assert_eq!(
+            Path::new(&stdout(w.run(&[&format!("{number}A1")]))),
+            expected
+        );
+        let list = stdout(w.run(&["list", domain, "--json"]));
+        assert_eq!(list, stdout(w.run(&["list", number, "--json"])));
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["path"], serde_json::json!(expected));
+        assert_eq!(rows[0]["scope"], scope);
+    }
+    assert_eq!(Path::new(&stdout(w.run(&["1"]))), personal.join("repo"));
+    assert_eq!(
+        Path::new(&stdout(w.run_with_input(&[], "2\na1\n"))),
+        work.join("repo")
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run(&["path", "legacy-repo"]))),
+        legacy_repo
+    );
+    let all = stdout(w.run(&["list", "--all-scopes", "--json"]));
+    assert_eq!(all, stdout(w.run(&["list", "--all-domains", "--json"])));
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&all).unwrap();
+    assert_eq!(rows.len(), 6);
+    let legacy_row = rows
+        .iter()
+        .find(|row| row["name"] == "legacy-repo")
+        .unwrap();
+    assert_eq!(legacy_row["scope"], "archive");
+    assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));
+    assert_eq!(fs::read(config).unwrap(), original);
+    assert!(!home.join("default-scope").exists());
+    assert!(!home.join("history.toml").exists());
+}
+
+#[test]
+fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
+    let w = Workspace::new();
+    let home = w.0.join(".hop");
+    let personal = w.0.join("personal");
+    let work = w.0.join("work");
+    for path in [
+        personal.join("ordinary"),
+        personal.join("special"),
+        work.join("alpha"),
+        work.join("marked"),
+        work.join("retired"),
+    ] {
+        fs::create_dir_all(path.join(".git")).unwrap();
+    }
+    save(
+        &home,
+        &[
+            section(
+                &personal,
+                "personal",
+                r#"["ordinary", {path = "special", is_favourite = true}]"#,
+            ),
+            format!(
+                "{}jump_root = true\nis_archived = true\nis_favourite = true\n",
+                section(
+                    &work,
+                    "work",
+                    r#"[
+                        "alpha",
+                        {path = "marked", is_favourite = true},
+                        {path = "offline", is_favourite = true},
+                        {path = "retired", is_archived = true, is_favourite = true},
+                    ]"#,
+                )
+            ),
+        ],
+    );
+    let history = [
+        ("alpha", work.join("alpha"), 12),
+        ("marked", work.join("marked"), 1),
+        ("retired", work.join("retired"), 3),
+    ]
+    .map(|(name, path, jumps)| {
         format!(
-            "[[sections]]\nscope = \"{scope}\"\nroot = {}\nitems = ['repo']\n",
-            serde_json::json!(root)
+            "[[projects]]\nname='{name}'\npath={}\njumps={jumps}\n",
+            serde_json::json!(path)
         )
     });
-    save(&w.0.join(".hop"), &routes);
+    fs::write(
+        home.join("history.toml"),
+        format!("version=2\n{}", history.join("")),
+    )
+    .unwrap();
 
-    for ((scope, root), short) in sections.into_iter().zip(["-p", "-w", "-a"]) {
-        assert_eq!(
-            stdout(w.run(&["--scope", scope, "a0"])),
-            root.to_str().unwrap()
-        );
-        assert_eq!(stdout(w.run(&[short, "a0"])), root.to_str().unwrap());
-        assert_eq!(
-            stdout(w.run(&["--scope", scope, "A1"])),
-            root.join("repo").to_str().unwrap()
-        );
-        assert_eq!(
-            stdout(w.run(&[short, "1"])),
-            root.join("repo").to_str().unwrap()
-        );
-        assert_eq!(
-            stdout(w.run(&["list", "--json", short])),
-            stdout(w.run(&["--scope", scope, "list", "--json"]))
-        );
+    let selection = ok(w.run_with_input(&["-f"], "2A2\n"));
+    let menu = String::from_utf8_lossy(&selection.stderr);
+    for code in ["1A2", "2A2", "4A0", "4A1"] {
+        assert!(menu.contains(code), "Missing {code} in {menu}");
     }
+    for name in ["ordinary", "alpha", "offline"] {
+        assert!(!menu.contains(name), "Unexpected {name} in {menu}");
+    }
+    assert_eq!(Path::new(&stdout(selection)), work.join("marked"));
     assert_eq!(
-        stdout(w.run(&["1"])),
-        personal.join("repo").to_str().unwrap()
+        Path::new(&stdout(w.run(&["-f", "2a2"]))),
+        work.join("marked")
     );
-    assert!(!w.0.join(".hop/default-scope").exists());
+    assert_eq!(Path::new(&stdout(w.run(&["-f", "4a0"]))), work);
+    let unmarked = w.run(&["-f", "2A1"]);
+    assert!(
+        !unmarked.status.success() && unmarked.stdout.is_empty(),
+        "{unmarked:?}"
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run(&["-f", "--frequent", "1"]))),
+        work.join("retired")
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run_with_input(&["-f", "--frequent"], "2\n"))),
+        work.join("marked")
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run_with_input(&["--frequent"], "2\n1\n"))),
+        work.join("alpha")
+    );
 }
 
 #[test]
@@ -313,7 +438,12 @@ fn root_selectors_follow_visible_section_labels_past_z() {
             listing.contains(&format!("{heading}.  {section} (")),
             "{listing}"
         );
-        assert_eq!(Path::new(&stdout(w.run(&[selector]))), w.0.join(section));
+        let expected = w.0.join(section);
+        assert_eq!(Path::new(&stdout(w.run(&[selector]))), expected);
+        assert_eq!(
+            Path::new(&stdout(w.run(&[&format!("1{heading}0")]))),
+            expected
+        );
     }
     let missing = w.run(&["AB0"]);
     assert!(!missing.status.success() && missing.stdout.is_empty());
@@ -324,7 +454,7 @@ fn root_selectors_follow_visible_section_labels_past_z() {
 fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
     let w = Workspace::new();
     let group = w.0.join("group");
-    for name in ["A 2", "alpha", "omega"] {
+    for name in ["1A3", "3d-tools", "A 2", "alpha", "omega"] {
         fs::create_dir_all(group.join(name).join(".git")).unwrap();
     }
     save(
@@ -333,15 +463,17 @@ fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
             &group,
             "personal",
             false,
-            &["A 1", "A 2", "alpha", "omega"],
+            &["1A3", "3d-tools", "A 1", "A 2", "alpha", "omega"],
         )],
     );
     for (target, item) in [
-        ("a 3", "omega"),
-        (" A3 ", "omega"),
+        ("a 5", "omega"),
+        (" A5 ", "omega"),
         (" alpha ", "alpha"),
         ("A 2", "A 2"),
-        ("A1", "A 2"),
+        ("A1", "1A3"),
+        ("1a3", "A 2"),
+        ("3d-tools", "3d-tools"),
     ] {
         assert_eq!(stdout(w.run(&[target])), group.join(item).to_str().unwrap());
     }
@@ -349,6 +481,10 @@ fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
     assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
     assert!(String::from_utf8_lossy(&unavailable.stderr).contains("unavailable"));
     assert!(!w.run(&["path", " alpha "]).status.success());
+    assert_eq!(
+        Path::new(&stdout(w.run(&["path", "1A3"]))),
+        group.join("1A3")
+    );
 }
 
 #[test]
@@ -461,7 +597,7 @@ fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
 }
 
 #[test]
-fn default_scope_and_moved_history_are_independent_of_configuration_writes() {
+fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
     let old = w.0.join("tools");
@@ -472,17 +608,23 @@ fn default_scope_and_moved_history_are_independent_of_configuration_writes() {
         &[routes(&old, "personal", true, &["hop", "unavailable"])],
     );
     let original = fs::read(&config).unwrap();
-    let scopes = String::from_utf8(ok(w.run(&["scopes"])).stderr).unwrap();
+    let domains = String::from_utf8(ok(w.run(&["domains"])).stderr).unwrap();
+    assert!(domains.contains("PROJECTS") && domains.contains("AVAILABLE"));
     assert_eq!(
-        scopes
+        domains
             .lines()
-            .nth(1)
+            .find(|line| line.split_whitespace().next() == Some("1"))
             .unwrap()
             .split_whitespace()
+            .map(str::to_ascii_lowercase)
             .collect::<Vec<_>>(),
-        ["personal", "2", "1", "*"]
+        ["1", "personal", "2", "1", "*"]
     );
-    assert!(ok(w.run(&["--set-default-scope=work"])).stdout.is_empty());
+    assert!(
+        ok(w.run(&["--set-default-domain", "work"]))
+            .stdout
+            .is_empty()
+    );
     assert_eq!(fs::read(&config).unwrap(), original);
     assert_eq!(
         fs::read_to_string(home.join("default-scope")).unwrap(),
@@ -490,16 +632,33 @@ fn default_scope_and_moved_history_are_independent_of_configuration_writes() {
     );
     ok(w.run(&["--record-jump", old.join("hop").to_str().unwrap()]));
     fs::rename(&old, &new).unwrap();
-    save(&home, &[routes(&new, "archive", false, &["hop"])]);
+    save(
+        &home,
+        &[section(
+            &new,
+            "personal",
+            r#"[{path = "hop", is_archived = true}]"#,
+        )],
+    );
+    let archived = fs::read(&config).unwrap();
+    ok(w.run(&["--set-default-domain", "personal-archive"]));
+    assert_eq!(fs::read(&config).unwrap(), archived);
+    assert_eq!(
+        fs::read_to_string(home.join("default-scope")).unwrap(),
+        "personal-archive\n"
+    );
     assert_eq!(stdout(w.run(&["hop"])), new.join("hop").to_str().unwrap());
     assert_eq!(
-        stdout(w.run(&["--frequent", "1", "--scope", "archive"])),
+        stdout(w.run(&["--frequent", "1"])),
         new.join("hop").to_str().unwrap()
     );
-    assert_eq!(
-        stdout(w.run(&["1", "--scope=archive"])),
-        new.join("hop").to_str().unwrap()
-    );
+    assert_eq!(stdout(w.run(&["1"])), new.join("hop").to_str().unwrap());
+    fs::write(home.join("default-scope"), "archive\n").unwrap();
+    let old_default = w.run(&["A1"]);
+    assert!(!old_default.status.success() && old_default.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&old_default.stderr);
+    assert!(diagnostic.contains("archive") && diagnostic.contains("--set-default-domain"));
+    assert_eq!(stdout(w.run(&["3A1"])), new.join("hop").to_str().unwrap());
     ok(w.run(&["--record-jump", new.join("hop").to_str().unwrap()]));
     assert!(
         String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
@@ -520,13 +679,17 @@ fn default_scope_and_moved_history_are_independent_of_configuration_writes() {
 }
 
 #[test]
-fn ownership_checks_span_scopes_and_unavailable_items() {
+fn ownership_checks_span_domains_and_unavailable_items() {
     let w = Workspace::new();
     let p = w.0.join("personal");
     let home = w.0.join(".hop");
     for (sections, reason) in [
         (
-            vec![routes(&p, "personal", false, &["same", "same"])],
+            vec![section(
+                &p,
+                "personal",
+                r#"["same", {path = "same", is_archived = true}]"#,
+            )],
             "duplicate jump destination",
         ),
         (
@@ -545,7 +708,7 @@ fn ownership_checks_span_scopes_and_unavailable_items() {
         ),
     ] {
         save(&home, &sections);
-        let invalid = w.run(&["list", "--scope", "work"]);
+        let invalid = w.run(&["list", "work"]);
         assert!(
             !invalid.status.success()
                 && invalid.stdout.is_empty()
@@ -670,7 +833,7 @@ fn scan_classifies_ownership_and_prunes_excluded_subtrees() {
     for args in [
         vec!["config", "--root", "projects"],
         vec!["--root=projects"],
-        vec!["list", "--json", "--all-scopes", "--scope=work"],
+        vec!["list", "work", "--json", "--all-scopes"],
     ] {
         assert!(!w.run(&args).status.success());
     }
@@ -725,12 +888,12 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         hop -c a1
         test "$(cat "$HOP_TEST_COPY")" = "$DEST"
         test "$PWD" = "$start"
-        hop -w -c a1
+        hop -c 2a1
         test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
         test "$PWD" = "$start"
         hop a1
         test "$PWD" = "$DEST"
-        hop <<< a0
+        hop <<< $'1\na0'
         test "$PWD" = "$SECTION_ROOT"
         hop '~'
         test "$PWD" = "$KIT"
