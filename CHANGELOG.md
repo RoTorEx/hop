@@ -4,6 +4,9 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Document domain navigation, optional archive and favourite flags, and the lookup contract for scripts and agents.
+- Show only enabled flags in the README registry example.
+
 ## [0.8.0] - 2026-12-04
 
 - Pin the stable update to its release tag and verify the archive digest and binary version before replacement.
