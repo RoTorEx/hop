@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-05
+
 - Use `-V` or `--version` for the version, `-v` or `--verbose` for diagnostics, and `--help` for help.
 
 ## [0.8.2] - 2026-12-04
