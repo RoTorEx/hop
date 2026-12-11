@@ -11,7 +11,7 @@
 
 ## Command output
 
-Jump mode emits a single selected path. In a raw terminal it displays activation guidance. Human lists, help, version, progress, stats and errors use stderr. Literal name lookups, JSON lists, migration previews and shell initialization write their payloads to stdout. Copied paths go directly to the platform clipboard program.
+Jump mode emits a single selected path. In a raw terminal it displays activation guidance. Human lists, help, version, progress, stats and errors use stderr. Literal name lookups, JSON lists and shell initialization write their payloads to stdout. Copied paths go directly to the platform clipboard program.
 
 Both generated shells invoke the absolute executable with a private bridge flag. A distinct internal exit status identifies a successful jump. Other successful results pass through to the caller, including a one-line path returned by `hop path`. Only a jump can change the calling shell's directory. The bridge reports a failed validation or directory change via `--record-jump-failed`.
 
@@ -28,4 +28,4 @@ Both generated shells invoke the absolute executable with a private bridge flag.
 
 Unix updates extract just the executable, generate its bridge as a preflight check, and stage files on their destination filesystems. The loader works with either executable, so the binary rename switches the implementation even if an update stops between file renames. The private download first selects a release asset by name and then requests its binary content. [GitHub release asset API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)
 
-`hop migrate` reads the old split routing files only on explicit request. Their filenames supply the authoritative scopes. Any old sections in the shared settings file were inactive under split routing. The helper also accepts a single version 5 registry. It validates the complete result before printing it or creating a new output file. See [navigation and ranking](../../business/navigation.md) and [the benchmark](../reports/lookup-benchmark.md).
+See [navigation and ranking](../../business/navigation.md) and [the benchmark](../reports/lookup-benchmark.md).

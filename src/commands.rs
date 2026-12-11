@@ -63,28 +63,6 @@ pub fn run(args: Cli) -> Result<u8, String> {
         Ok(registry)
     };
     match &args.command {
-        Some(Action::Migrate { output }) => {
-            let preview = config::migrate(&home.directory)?;
-            if let Some(path) = output {
-                let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-                let mut file = tempfile::NamedTempFile::new_in(
-                    path.parent().ok_or("Missing output directory")?,
-                )
-                .map_err(|e| e.to_string())?;
-                file.write_all(preview.as_bytes())
-                    .and_then(|_| file.as_file().sync_all())
-                    .map_err(|e| e.to_string())?;
-                file.persist_noclobber(&path)
-                    .map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
-                eprintln!("Review the migration preview in {}", path.display());
-            } else {
-                eprintln!(
-                    "Preview for {}. Use --output <new-file> to save it for review.",
-                    home.directory.join("config.toml").display()
-                );
-                print!("{preview}");
-            }
-        }
         Some(Action::Update) => update::run(&home)?,
         Some(Action::Scan { root }) => {
             let config = Config::optional(&home.directory)?;
@@ -114,7 +92,6 @@ pub fn run(args: Cli) -> Result<u8, String> {
             return emit(&home.directory, &args);
         }
         Some(Action::Path { name }) => println!("{}", registry()?.lookup(name)?.display()),
-        Some(Action::Domains) => show_domains(&registry()?, !args.no_color && ui::color_enabled())?,
         Some(Action::List {
             domain, json: true, ..
         }) => {
@@ -210,10 +187,9 @@ fn view_entries(
 ) -> impl Iterator<Item = &Entry> {
     registry
         .in_domain(domain)
-        .filter(move |entry| !favourites || (entry.is_favourite && entry.domain.is_some()))
+        .filter(move |entry| !favourites || entry.is_starred)
 }
 
-/// Rank classified destinations; unclassified legacy entries have no domain to show.
 fn ranked<'a>(
     home: &Home,
     registry: &'a Registry,
@@ -221,8 +197,10 @@ fn ranked<'a>(
     favourites: bool,
 ) -> Result<Vec<(&'a Entry, u64)>, String> {
     let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
-    let entries = view_entries(registry, domain, favourites).filter(|e| e.domain.is_some());
-    Ok(history::ranked(entries, &history))
+    Ok(history::ranked(
+        view_entries(registry, domain, favourites),
+        &history,
+    ))
 }
 
 /// Resolve a code inside a known domain: a group code, or a ranked position with -f.
@@ -266,7 +244,7 @@ fn select_target<'a>(
     }
     for candidate in [raw, target] {
         if let Some(entry) = registry.find(candidate)? {
-            return if args.favourites && !(entry.is_favourite && entry.domain.is_some()) {
+            return if args.favourites && !entry.is_starred {
                 Err("Destination is not a favourite".into())
             } else {
                 Ok(&entry.path)
@@ -275,15 +253,6 @@ fn select_target<'a>(
         if raw == target {
             break;
         }
-    }
-    if let Some(hint) = registry.missing_domain_hint(target) {
-        return Err(hint);
-    }
-    if number_shaped(target) {
-        return Err(format!(
-            "Unknown destination: {target}. Open a domain with {}, or use -f for ranked positions.",
-            registry.alias_list()
-        ));
     }
     Err(format!("Unknown destination: {raw}"))
 }
@@ -299,11 +268,7 @@ fn select_domain(registry: &Registry, input: &str) -> Result<Domain, &'static st
 
 fn domain_prompt(registry: &Registry, color: bool) -> Result<Option<Domain>, String> {
     show_domains(registry, color)?;
-    if !registry
-        .entries
-        .iter()
-        .any(|entry| entry.available && entry.domain.is_some())
-    {
+    if !registry.entries.iter().any(|entry| entry.available) {
         return Err("No available destinations in any domain".into());
     }
     let choices = format!("<{}>", registry.alias_list().replace(", ", "|"));

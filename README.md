@@ -60,32 +60,18 @@ The optional `[domains]` table sets a short alias for each domain. Omitted keys 
 
 Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_starred`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
 
-### Migrate a version 5 installation
-
-Use the rewritten binary against the directory containing the old `routing/` files and shared `config.toml`. Preview first. The optional output path must be new.
-
-```bash
-HOP_HOME="$HOME/.toolbelt/hop" "$HOME/construction_side/hop/target/release/hop" migrate
-HOP_HOME="$HOME/.toolbelt/hop" "$HOME/construction_side/hop/target/release/hop" migrate --output ./hop-v6-preview.toml
-```
-
-Review the scan settings, section roots, scopes, items and root shortcuts. When ready, install the reviewed file as the chosen home's `config.toml` using your normal backup procedure. Keep write redirection away from the source settings file. The helper also accepts a single version 5 config. Earlier standalone configurations require manual conversion. Version 2 history and the saved default carry over separately.
-
-For a legacy `scope = "archive"` section, choose `personal` or `work` and mark its archived records with `is_archived = true`. Until you classify it, its paths are available by name and in the full JSON registry.
-
 ## Navigate
 
 A domain is named by its alias or full name: `p` or `personal`, `w` or `work`, `pa` or `personal-archive`, and `wa` or `work-archive`. Case is ignored. Separate the domain from the group code with a space or a slash. A code always needs its domain.
 
 | Command | Result |
 | --- | --- |
-| `hop` | Choose a domain, then enter a group and position such as `a1` |
+| `hop` | Show domain aliases and counts, choose a domain, then enter a group and position such as `a1` |
 | `hop w` / `hop work` | Open the Work groups and choose a destination |
 | `hop w a1` / `hop w/a1` / `hop work a1` | Enter the first item of group A in Work |
 | `hop w a0` / `hop w/a0` | Enter the root of group A in Work |
 | `hop repo-name` / `hop company/api` | Jump by name across domains or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
-| `hop domains` | Show domain aliases and counts |
 | `hop list` / `hop list w` | Preview every domain or only Work |
 | `hop -s` / `hop --favourites` | Select from favourites using their domain codes, such as `w/a2` |
 | `hop -s w` | Select from Work favourites |
@@ -98,19 +84,19 @@ A domain is named by its alias or full name: `p` or `personal`, `w` or `work`, `
 
 Use `-V` or `--version` to show the installed version and `--help` for command help. Add `-v` (`--verbose`) for diagnostics on stderr. Compatible short flags can be combined, as in `hop -fsv 1`.
 
-The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. A domain alias or full name followed by a slash and a group code, such as `work/a1`, is a code. Other words containing a slash, such as `work/api`, are names. A domain word on its own opens that domain, so use `hop path` for a project named like a domain. A code without a domain, such as `a1`, is looked up as a name and otherwise explains the new form. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
+The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. A domain alias or full name followed by a slash and a group code, such as `work/a1`, is a code. Other words containing a slash, such as `work/api`, are names. A domain word on its own opens that domain, so use `hop path` for a project named like a domain. A word without a domain, such as `a1`, is looked up only as a name. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
 
 ## Scripts and agents
 
 ```bash
 hop path list
 hop path A1
-hop list --json --all-domains
+hop list --json
 hop list work --json
 hop list --favourites --json
 ```
 
-`path` takes a literal destination name, including command names, domain aliases and codes such as `w/a1`. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. A list without a domain covers the full registry. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Archived destinations have `scope = "archive"` in JSON. `--all-scopes` is an alias for `--all-domains`. Human lists use stderr.
+`path` takes a literal destination name, including command names, domain aliases and codes such as `w/a1`. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. A list without a domain covers the full registry. JSON lists include `name`, `path`, `domain`, `available` and `jump_root`, where `domain` is `personal`, `work`, `personal-archive` or `work-archive`. Human lists use stderr.
 
 For a file-only consumer, read `config.toml` directly. See the [benchmark report](docs/reports/lookup-benchmark.md).
 
@@ -142,7 +128,7 @@ $quotedExe = "'" + $hopExe.Replace("'", "''") + "'"
 Write-Output "& $quotedExe --shell-init | Out-String | Invoke-Expression"
 ```
 
-Put the printed command in `$PROFILE.CurrentUserAllHosts` for startup. Edit `config.toml` in that home or use `hop migrate` to preview a config from old routing files. Use forward slashes or TOML literal strings for Windows paths. Set `scan_all_drives = true` to scan ready local fixed drives. Update a Windows installation by replacing its ZIP executable after it exits. Run the native integration test with `scripts/test-windows.ps1 -Binary <path-to-hop.exe>`.
+Put the printed command in `$PROFILE.CurrentUserAllHosts` for startup. Edit `config.toml` in that home. Use forward slashes or TOML literal strings for Windows paths. Set `scan_all_drives = true` to scan ready local fixed drives. Update a Windows installation by replacing its ZIP executable after it exits. Run the native integration test with `scripts/test-windows.ps1 -Binary <path-to-hop.exe>`.
 
 ## Release Flow
 

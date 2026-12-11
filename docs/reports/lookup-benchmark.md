@@ -11,7 +11,7 @@ The macOS 27.0.1 arm64 release binary was 1,197,136 bytes. The disposable home c
 | A · Read TOML, resolve one, check availability | 1.336 | 0.925 | 3,102 | 1,117 |
 | A · Read TOML, resolve and check all | 2.522 | 3.776 | 3,102 | 1,117 |
 | B · `hop path editor` | 11.080 | 13.112 | 79 | 25 |
-| B · `hop list --json --all-scopes` | 8.878 | 8.903 | 16,862 | 5,106 |
+| B · `hop list --json` (measured as `--all-scopes`) | 8.878 | 8.903 | 16,862 | 5,106 |
 | C · Read index, resolve one, check availability | 0.159 | 0.046 | 12,722 | 4,121 |
 | C · Read index and check all | 1.736 | 0.954 | 12,722 | 4,121 |
 

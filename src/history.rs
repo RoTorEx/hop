@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Count {
-    #[serde(default)]
     pub name: String,
     pub path: PathBuf,
     pub jumps: u64,
@@ -19,14 +18,12 @@ pub struct Count {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct FileHistory {
-    #[serde(default = "version_one")]
     version: u32,
     #[serde(default)]
     projects: Vec<Count>,
 }
-fn version_one() -> u32 {
-    1
-}
+
+const VERSION: u32 = 2;
 
 pub type History = BTreeMap<String, Count>;
 
@@ -39,25 +36,23 @@ pub fn load(home: &Path, names: &DestinationNames) -> io::Result<History> {
     };
     let history: FileHistory =
         toml::from_str(&raw).map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
-    if !(1..=2).contains(&history.version) {
-        return Err(io::Error::other("Unsupported history version"));
+    if history.version != VERSION {
+        return Err(io::Error::other(format!(
+            "{}: unsupported history version {}",
+            path.display(),
+            history.version
+        )));
     }
     let mut result = History::new();
     for mut entry in history.projects {
-        if entry.name.is_empty() && history.version == 2 {
-            return Err(io::Error::other(
-                "Version 2 history requires destination names",
-            ));
+        if entry.name.is_empty() {
+            return Err(io::Error::other(format!(
+                "{}: every history entry needs a name",
+                path.display()
+            )));
         }
         if let Some(name) = names.get(&entry.path) {
             entry.name.clone_from(name);
-        } else if entry.name.is_empty() {
-            entry.name = names
-                .values()
-                .filter(|name| entry.path.ends_with(Path::new(name.as_str())))
-                .max_by_key(|name| name.len())
-                .cloned()
-                .unwrap_or_else(|| leaf_name(&entry.path));
         }
         let jumps = entry.jumps;
         result
@@ -102,7 +97,7 @@ pub fn record(home: &Path, names: &DestinationNames, path: &Path) -> io::Result<
     entry.jumps = entry.jumps.saturating_add(1);
     entry.path = path.to_owned();
     let contents = toml::to_string(&FileHistory {
-        version: 2,
+        version: VERSION,
         projects: history.into_values().collect(),
     })
     .map_err(io::Error::other)?;
@@ -142,15 +137,35 @@ mod tests {
         assert_eq!(load(home.path(), &names).unwrap()["repo"].jumps, u64::MAX);
     }
     #[test]
-    fn v1_paths_merge_and_follow_a_registered_move() {
+    fn only_named_version_2_history_is_read() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("history.toml"), "version=1\n[[projects]]\npath='/old/api'\njumps=3\n[[projects]]\npath='/older/api'\njumps=5").unwrap();
+        let file = tmp.path().join("history.toml");
+        let names = DestinationNames::new();
+        for text in [
+            "version=1\n[[projects]]\npath='/old/api'\njumps=3\n",
+            "[[projects]]\nname='api'\npath='/old/api'\njumps=3\n",
+            "version=2\n[[projects]]\npath='/old/api'\njumps=3\n",
+            "version=2\n[[projects]]\nname=''\npath='/old/api'\njumps=3\n",
+        ] {
+            fs::write(&file, text).unwrap();
+            assert!(load(tmp.path(), &names).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_registered_move_keeps_the_named_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(
+            tmp.path().join("history.toml"),
+            "version=2\n[[projects]]\nname='api'\npath='/old/api'\njumps=3\n",
+        )
+        .unwrap();
         let path = tmp.path().join("new/api");
         let history = load(
             tmp.path(),
             &DestinationNames::from([(path.clone(), "api".into())]),
         )
         .unwrap();
-        assert_eq!((history["api"].jumps, &history["api"].path), (8, &path));
+        assert_eq!((history["api"].jumps, &history["api"].path), (3, &path));
     }
 }

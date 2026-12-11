@@ -31,10 +31,14 @@ def build_fixture(user, source):
             (root / item / ".git").mkdir(parents=True)
         sections.append("\n".join((
             "[[sections]]",
-            "scope = " + json.dumps(("personal", "work", "archive")[group % 3]),
+            "scope = " + json.dumps(("personal", "work")[group % 2]),
             "root = " + json.dumps(str(root)),
             "jump_root = " + str(group % 3 == 0).lower(),
-            "items = " + json.dumps(items),
+            "is_archived = " + str(group % 6 == 0).lower(),
+            "items = [" + ", ".join(
+                f"{{ path = {json.dumps(item)}, is_archived = true }}" if i == 1 else json.dumps(item)
+                for i, item in enumerate(items)
+            ) + "]",
         )))
     (home / "config.toml").write_text("version = 6\n\n" + "\n\n".join(sections) + "\n", encoding="utf-8")
     return home, binary
@@ -45,14 +49,17 @@ def config_locations(contents):
     for section in tomllib.loads(contents.decode())["sections"]:
         root = Path(section["root"])
         scope = section.get("scope", "personal")
+
+        def domain(archived):
+            return f"{scope}-archive" if archived else scope
+
         if section.get("jump_root"):
-            entries.append((root, "archive" if section.get("is_archived") else scope, True))
+            entries.append((root, domain(section.get("is_archived", False)), True))
         for item in section["items"]:
             if isinstance(item, str):
                 entries.append((root / item, scope, False))
             else:
-                item_scope = "archive" if item.get("is_archived") else scope
-                entries.append((root / item["path"], item_scope, False))
+                entries.append((root / item["path"], domain(item.get("is_archived", False)), False))
     suffixes = {}
     counts = Counter()
     for path, _, _ in entries:
@@ -60,9 +67,9 @@ def config_locations(contents):
         suffixes[path] = ["/".join(pieces[i:]) for i in reversed(range(len(pieces)))]
         counts.update(suffixes[path])
     locations = {}
-    for path, scope, root in entries:
+    for path, domain, root in entries:
         name = next((s for s in suffixes[path] if counts[s] == 1), path.as_posix())
-        locations[name] = {"scope": scope, "path": str(path), "jump_root": root}
+        locations[name] = {"domain": domain, "path": str(path), "jump_root": root}
     return locations
 
 
@@ -98,7 +105,7 @@ def run(user, home, binary, samples, encoding):
             return row["path"]
 
         def all_rows(locations):
-            return {k: (v["path"], v["scope"], v.get("jump_root", False), available(v)) for k, v in locations.items()}
+            return {k: (v["path"], v["domain"], v.get("jump_root", False), available(v)) for k, v in locations.items()}
 
         def a():
             return config_locations(config.read_bytes())
@@ -107,7 +114,7 @@ def run(user, home, binary, samples, encoding):
             return cli(cwd, "path", "editor").stdout
 
         def b_all():
-            return cli(cwd, "list", "--json", "--all-scopes").stdout
+            return cli(cwd, "list", "--json").stdout
 
         # OS cache is shared. Each B invocation starts a new native process.
         actions = {"A_read": config.read_bytes, "B_one": b_one,
@@ -115,7 +122,7 @@ def run(user, home, binary, samples, encoding):
                    "A_all": lambda: all_rows(a())}
         with chdir(cwd):
             result["timings"][label] = {k: measure(f, samples) for k, f in actions.items()}
-        rows = {r["name"]: (r["path"], r["scope"], r["jump_root"], r["available"]) for r in json.loads(b_all())}
+        rows = {r["name"]: (r["path"], r["domain"], r["jump_root"], r["available"]) for r in json.loads(b_all())}
         assert rows == all_rows(a())
         only_path = b_one()
         assert only_path.decode().rstrip("\r\n") == one(a()) == str(nested)

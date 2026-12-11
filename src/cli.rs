@@ -56,14 +56,6 @@ pub enum Action {
         /// Emit JSON registry entries, including unavailable destinations
         #[arg(long)]
         json: bool,
-        /// Include the full registry in the JSON output
-        #[arg(
-            long,
-            alias = "all-scopes",
-            requires = "json",
-            conflicts_with = "domain"
-        )]
-        all_domains: bool,
     },
     /// Print one registered path across all domains, including reserved names
     Path { name: String },
@@ -71,20 +63,11 @@ pub enum Action {
     Init,
     /// Validate config.toml and show its path
     Config,
-    /// Print a version 6 preview of version 5 routing
-    Migrate {
-        /// Save the preview to a new file
-        #[arg(long)]
-        output: Option<PathBuf>,
-    },
     /// Report discovered Git repositories and unavailable destinations
     Scan {
         #[arg(long)]
         root: Option<PathBuf>,
     },
-    /// Show domain aliases and registered and available item counts
-    #[command(alias = "scopes")]
-    Domains,
     /// Show lifetime jumps and retained interactive search times
     Stats,
     /// Update the installed Unix binary and shell bridge
@@ -148,7 +131,15 @@ mod tests {
         }
         let plain = help.to_string();
         assert!(!plain.contains('\x1b'));
-        assert!(plain.contains("migrate") && plain.contains("path"));
+        assert!(plain.contains("scan") && plain.contains("path"));
+        let commands: Vec<_> = plain
+            .lines()
+            .filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next())
+            .collect();
+        for removed in ["migrate", "domains", "scopes"] {
+            assert!(!commands.contains(&removed), "{removed}: {plain}");
+        }
+        assert!(!plain.contains("all-domains") && !plain.contains("all-scopes"));
     }
 
     #[test]
@@ -212,16 +203,18 @@ mod tests {
     }
 
     #[test]
-    fn retired_scope_and_default_domain_options_are_rejected() {
-        let retired: &[&[&str]] = &[
+    fn removed_commands_and_options_are_rejected() {
+        let removed: &[&[&str]] = &[
             &["hop", "--scope", "work"],
             &["hop", "-p"],
             &["hop", "-w"],
             &["hop", "-a"],
             &["hop", "--set-default-domain", "work"],
             &["hop", "--set-default-scope", "work"],
+            &["hop", "list", "--json", "--all-domains"],
+            &["hop", "list", "--json", "--all-scopes"],
         ];
-        for &args in retired {
+        for &args in removed {
             assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
         }
     }

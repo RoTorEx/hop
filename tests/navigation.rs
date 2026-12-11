@@ -247,19 +247,18 @@ fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
     }
     let unavailable = w.run(&["offline"]);
     assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
-    let json = ok(w.run(&["list", "--all-scopes", "--json"]));
+    let json = ok(w.run(&["list", "--json"]));
     assert!(json.stderr.is_empty());
-    let verbose = ok(w.run(&["list", "--all-scopes", "--json", "-v"]));
+    let verbose = ok(w.run(&["list", "--json", "-v"]));
     assert_eq!(verbose.stdout, json.stdout);
     let diagnostics = String::from_utf8_lossy(&verbose.stderr);
     assert!(diagnostics.contains(&format!("Hop home: {}", home.display())));
     assert!(diagnostics.contains("Registry: 8 of 9 destinations available"));
     let entries: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(entries.len(), 9);
-    assert_eq!(
-        entries.iter().find(|e| e["name"] == "offline").unwrap()["available"],
-        false
-    );
+    let offline = entries.iter().find(|e| e["name"] == "offline").unwrap();
+    assert_eq!(offline["available"], false);
+    assert_eq!(offline["domain"], "personal");
     assert!(entries.iter().all(|e| e.as_object().unwrap().len() == 5));
     for domain in ["work", "w", "W"] {
         assert_eq!(
@@ -271,8 +270,6 @@ fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
             2
         );
     }
-    // A JSON list without a domain covers the full registry.
-    assert_eq!(stdout(w.run(&["list", "--json"])), stdout(json));
     let list = ok(w.run(&["list"]));
     assert!(list.stdout.is_empty());
     let ui = String::from_utf8(list.stderr).unwrap();
@@ -291,29 +288,25 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
     let home = w.0.join(".hop");
     let personal = w.0.join("personal");
     let work = personal.join("work");
-    let legacy = w.0.join("legacy");
     let mixed = r#"["repo", {path = "retired", is_archived = true}]"#;
     for root in [&personal, &work] {
         fs::create_dir_all(root.join("repo/.git")).unwrap();
         fs::create_dir_all(root.join("retired/.git")).unwrap();
     }
-    let legacy_repo = legacy.join("legacy-repo");
-    fs::create_dir_all(legacy_repo.join(".git")).unwrap();
     let config = save(
         &home,
         &[
-            routes(&legacy, "archive", true, &["legacy-repo"]),
             section(&personal, "personal", mixed),
             section(&work, "work", mixed),
         ],
     );
     let original = fs::read(&config).unwrap();
 
-    for (alias, domain, root, item, scope) in [
-        ("p", "personal", &personal, "repo", "personal"),
-        ("w", "work", &work, "repo", "work"),
-        ("pa", "personal-archive", &personal, "retired", "archive"),
-        ("wa", "work-archive", &work, "retired", "archive"),
+    for (alias, domain, root, item) in [
+        ("p", "personal", &personal, "repo"),
+        ("w", "work", &work, "repo"),
+        ("pa", "personal-archive", &personal, "retired"),
+        ("wa", "work-archive", &work, "retired"),
     ] {
         // Three words, a slash, a full domain name, and mixed case all select the same root.
         for args in [
@@ -344,15 +337,13 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
         let rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["path"], serde_json::json!(expected));
-        assert_eq!(rows[0]["scope"], scope);
+        assert_eq!(rows[0]["domain"], domain);
     }
+    // Removed forms are plain unknown names, without migration hints.
     for (args, message) in [
-        (
-            &["2a1"][..],
-            "Domain numbers were replaced by letters. Use `hop w a1`",
-        ),
-        (&["4A1"], "`hop wa a1` or `hop wa/a1`"),
-        (&["a1"], "Add a domain before a1"),
+        (&["2a1"][..], "Unknown destination: 2a1"),
+        (&["4A1"], "Unknown destination: 4A1"),
+        (&["a1"], "Unknown destination: a1"),
         (&["2", "a1"], "Unknown domain \"2\". Use p, w, pa, wa"),
         (&["x", "a1"], "Unknown domain \"x\""),
         (&["5"], "Unknown destination: 5"),
@@ -367,6 +358,7 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
         );
         let stderr = String::from_utf8_lossy(&invalid.stderr);
         assert!(stderr.contains(message), "{args:?}: {stderr}");
+        assert!(!stderr.contains("hop w a1"), "{args:?}: {stderr}");
     }
     assert!(!w.run(&["w", "a", "1"]).status.success());
     for (input, expected) in [
@@ -383,21 +375,26 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
             "{input:?}"
         );
     }
-    assert_eq!(
-        Path::new(&stdout(w.run(&["path", "legacy-repo"]))),
-        legacy_repo
-    );
-    let all = stdout(w.run(&["list", "--all-scopes", "--json"]));
-    assert_eq!(all, stdout(w.run(&["list", "--all-domains", "--json"])));
-    assert_eq!(all, stdout(w.run(&["list", "--json"])));
+    // A JSON list without a domain returns the full registry with each domain.
+    let all = stdout(w.run(&["list", "--json"]));
     let rows: Vec<serde_json::Value> = serde_json::from_str(&all).unwrap();
-    assert_eq!(rows.len(), 6);
-    let legacy_row = rows
+    assert_eq!(rows.len(), 4);
+    let mut domains: Vec<_> = rows
         .iter()
-        .find(|row| row["name"] == "legacy-repo")
-        .unwrap();
-    assert_eq!(legacy_row["scope"], "archive");
+        .map(|row| row["domain"].as_str().unwrap())
+        .collect();
+    domains.sort_unstable();
+    assert_eq!(
+        domains,
+        ["personal", "personal-archive", "work", "work-archive"]
+    );
     assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 5));
+    for removed in [
+        &["list", "--json", "--all-domains"][..],
+        &["list", "--json", "--all-scopes"],
+    ] {
+        assert!(!w.run(removed).status.success(), "{removed:?}");
+    }
     assert_eq!(fs::read(config).unwrap(), original);
     assert!(!home.join("default-scope").exists());
     assert!(!home.join("history.toml").exists());
@@ -676,7 +673,7 @@ fn init_creates_an_example_once_and_preserves_existing_config_bytes() {
     let config = w.0.join(".hop/config.toml");
     let example = fs::read_to_string(&config).unwrap();
     assert!(example.contains("# [[sections]]") && example.contains("is_starred = true"));
-    assert_eq!(stdout(w.run(&["list", "--all-domains", "--json"])), "[]");
+    assert_eq!(stdout(w.run(&["list", "--json"])), "[]");
 
     for existing in ["version = 6\r\n# My registry\r\n", "", "unfinished = ["] {
         fs::write(&config, existing).unwrap();
@@ -688,105 +685,47 @@ fn init_creates_an_example_once_and_preserves_existing_config_bytes() {
 }
 
 #[test]
-fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
+fn removed_registry_formats_and_commands_are_rejected() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
-    let routing = home.join("routing");
-    fs::create_dir_all(&routing).unwrap();
-    let init = w.run(&["init"]);
-    assert!(!init.status.success());
-    assert!(String::from_utf8_lossy(&init.stderr).contains("hop migrate"));
-    assert!(!home.join("config.toml").exists());
     let root = w.0.join("projects");
-    let excluded = root.join("backup");
-    let settings = format!(
-        "version=5\nscan_root={}\nexcluded=[{}]\n",
-        serde_json::json!(root),
-        serde_json::json!(excluded)
-    );
-    fs::write(home.join("config.toml"), &settings).unwrap();
-    let history = "version=2\n[[projects]]\nname='repo'\npath='/old/repo'\njumps=19\n";
-    fs::write(home.join("history.toml"), history).unwrap();
-    let mut inputs = Vec::new();
-    for scope in ["personal", "work", "archive"] {
-        let group = root.join(scope);
-        if scope == "personal" {
-            fs::create_dir_all(group.join("repo/.git")).unwrap();
-        }
-        let source = routing.join(format!("{scope}.toml"));
-        let contents = format!(
-            "version=5\n{}",
-            routes(
-                &group,
-                "personal",
-                true,
-                if scope == "personal" {
-                    &["repo"]
-                } else {
-                    &["unavailable"]
-                }
-            )
+    fs::create_dir_all(root.join("repo/.git")).unwrap();
+    // Old routing files are no longer read or mentioned.
+    fs::create_dir_all(home.join("routing")).unwrap();
+    let init = ok(w.run(&["init"]));
+    assert!(String::from_utf8_lossy(&init.stderr).contains("Created example config"));
+    for config in [
+        routes(&root, "archive", false, &["repo"]),
+        format!(
+            "version = 5\n{}",
+            routes(&root, "personal", false, &["repo"])
+        ),
+    ] {
+        fs::write(home.join("config.toml"), &config).unwrap();
+        let invalid = w.run(&["config"]);
+        assert!(!invalid.status.success(), "{config}");
+        assert!(!String::from_utf8_lossy(&invalid.stderr).contains("migrate"));
+    }
+    save(&home, &[routes(&root, "personal", false, &["repo"])]);
+    // Removed subcommands are plain names now.
+    for name in ["migrate", "domains", "scopes"] {
+        let output = w.run(&[name]);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{name}"
         );
-        fs::write(&source, &contents).unwrap();
-        inputs.push((source, contents));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("Unknown destination: {name}"))
+        );
     }
-    assert!(!w.run(&["config"]).status.success());
-    let preview = ok(w.run(&["migrate"]));
-    let saved = home.join("preview.toml");
-    let write = || w.run(&["migrate", "--output", saved.to_str().unwrap()]);
-    assert!(ok(write()).stdout.is_empty());
-    assert_eq!(fs::read(&saved).unwrap(), preview.stdout);
-    assert!(!write().status.success());
-    assert!(
-        !w.run(&[
-            "migrate",
-            "--output",
-            home.join("config.toml").to_str().unwrap()
-        ])
-        .status
-        .success()
-    );
-    assert!(String::from_utf8_lossy(&preview.stderr).contains("Preview"));
-    assert_eq!(
-        fs::read_to_string(home.join("config.toml")).unwrap(),
-        settings
-    );
-    assert_eq!(
-        fs::read_to_string(home.join("history.toml")).unwrap(),
-        history
-    );
-    for (p, s) in inputs {
-        assert_eq!(fs::read_to_string(p).unwrap(), s);
-    }
-    let parsed = hop::config::Config::parse(std::str::from_utf8(&preview.stdout).unwrap()).unwrap();
-    assert_eq!(parsed.scan_root.as_ref(), Some(&root));
-    assert_eq!(parsed.excluded, [excluded]);
-    assert_eq!(parsed.sections.len(), 3);
-    for (section, name) in parsed.sections.iter().zip(["personal", "work", "archive"]) {
-        assert_eq!(section.scope.name(), name);
-        assert!(section.jump_root);
-        assert_eq!(section.root, root.join(name));
-    }
-    fs::write(home.join("config.toml"), &preview.stdout).unwrap();
-    assert_eq!(
-        Path::new(&stdout(w.run(&["path", "repo"]))),
-        root.join("personal").join("repo")
-    );
-    assert!(
-        String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
-            .contains("Total successful jumps: 19")
-    );
-    assert!(!w.run(&["migrate"]).status.success());
-    fs::write(home.join("config.toml"), settings).unwrap();
-    fs::remove_file(routing.join("archive.toml")).unwrap();
-    assert!(w.run(&["migrate"]).status.success());
-    fs::remove_file(routing.join("work.toml")).unwrap();
-    let missing = w.run(&["migrate"]);
-    assert!(
-        !missing.status.success()
-            && missing.stdout.is_empty()
-            && String::from_utf8_lossy(&missing.stderr).contains("work.toml")
-    );
+    // Version 1 history is no longer read.
+    fs::write(
+        home.join("history.toml"),
+        "version=1\n[[projects]]\npath='/old/repo'\njumps=3\n",
+    )
+    .unwrap();
+    assert!(!w.run(&["stats"]).status.success());
 }
 
 #[test]
@@ -801,7 +740,10 @@ fn domains_table_and_moved_history_are_independent_of_configuration_writes() {
         &[routes(&old, "personal", true, &["hop", "unavailable"])],
     );
     let original = fs::read(&config).unwrap();
-    let domains = String::from_utf8(ok(w.run(&["domains"])).stderr).unwrap();
+    // The domain picker shows the table; empty input cancels it.
+    let picker = w.run_with_input(&[], "");
+    assert!(!picker.status.success() && picker.stdout.is_empty());
+    let domains = String::from_utf8(picker.stderr).unwrap();
     assert!(
         domains.contains("KEY") && domains.contains("PROJECTS") && domains.contains("AVAILABLE")
     );
@@ -848,7 +790,7 @@ fn domains_table_and_moved_history_are_independent_of_configuration_writes() {
     assert!(String::from_utf8_lossy(&empty_domain.stderr).contains("No available destinations"));
     let bare = w.run(&["A1"]);
     assert!(!bare.status.success() && bare.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&bare.stderr).contains("Add a domain before a1"));
+    assert!(String::from_utf8_lossy(&bare.stderr).contains("Unknown destination: A1"));
     assert_eq!(stdout(w.run(&["pa/A1"])), new.join("hop").to_str().unwrap());
     ok(w.run(&["--record-jump", new.join("hop").to_str().unwrap()]));
     assert!(
@@ -909,9 +851,7 @@ fn configured_domain_aliases_replace_the_defaults_everywhere() {
     assert!(!replaced.status.success() && replaced.stdout.is_empty());
     let message = String::from_utf8_lossy(&replaced.stderr);
     assert!(message.contains("Use me, job, pa, wa"), "{message}");
-    let hint = String::from_utf8_lossy(&w.run(&["2a1"]).stderr).into_owned();
-    assert!(hint.contains("`hop job a1`"), "{hint}");
-    let domains = String::from_utf8(ok(w.run(&["domains"])).stderr).unwrap();
+    let domains = String::from_utf8(w.run_with_input(&[], "").stderr).unwrap();
     assert!(
         domains.contains("  job ") && domains.contains("  pa "),
         "{domains}"
@@ -966,7 +906,7 @@ fn ownership_checks_span_domains_and_unavailable_items() {
         (
             vec![
                 routes(&p, "personal", false, &["owner"]),
-                routes(&p.join("owner"), "archive", false, &["child"]),
+                routes(&p.join("owner"), "work", false, &["child"]),
             ],
             "overlap",
         ),

@@ -145,17 +145,6 @@ pub(crate) fn render_domains(
             domain.name()
         )?;
     }
-    let legacy = registry
-        .entries
-        .iter()
-        .filter(|entry| entry.domain.is_none())
-        .count();
-    if legacy > 0 {
-        writeln!(
-            out,
-            "\nUnclassified archive: {legacy} destinations. Choose personal or work in config.toml and mark archived entries with is_archived = true."
-        )?;
-    }
     writeln!(out)
 }
 
@@ -364,7 +353,6 @@ pub fn copy_path(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::Scope;
 
     #[test]
     fn grouped_and_frequent_views_style_names_locations_and_counts() {
@@ -373,11 +361,10 @@ mod tests {
         let entry = Entry {
             name: "sample".into(),
             path: root.join("sample"),
-            scope: Scope::Personal,
+            domain: Domain::Personal,
             available: true,
             jump_root: false,
-            domain: Some(Domain::Personal),
-            is_favourite: false,
+            is_starred: false,
             section_root: root.clone(),
         };
         let sections = [Sector {

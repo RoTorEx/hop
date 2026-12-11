@@ -12,7 +12,7 @@ Use a path string for an unmarked item. Use an inline record with `path` and the
 
 An item is available when its directory contains a `.git` file or directory. A registered root is available when its directory exists. An unavailable entry keeps its name and membership.
 
-Each destination belongs to one section. Registered ancestors and descendants must belong to the same section. The user edits registrations explicitly. Scanning reports local discoveries, and migration produces a preview of the old routing files.
+Each destination belongs to one section. Registered ancestors and descendants must belong to the same section. The user edits registrations explicitly. Scanning reports local discoveries.
 
 ## Navigation
 
@@ -25,8 +25,8 @@ Each destination belongs to one section. Registered ancestors and descendants mu
 ## Scripts and agents
 
 - Use `hop path <name>` when the caller needs one path. It treats the name literally, including command names and selectors. Success writes one absolute path to stdout. Unknown, ambiguous, and unavailable names return a nonzero status with empty stdout.
-- Use a filtered JSON list when the caller needs several destinations with their availability. `hop list wa --json` shows archived Work entries, and `hop list --favourites --json` shows favourites. `hop list --json` and `hop list --all-domains --json` return the full registry.
-- JSON rows expose `name`, `path`, `scope`, `available`, and `jump_root`. For archived entries, `scope` is `archive`. Hop reads the flags internally and applies them when selecting a view. Human lists use stderr. File-only clients can read `config.toml` directly.
+- Use a filtered JSON list when the caller needs several destinations with their availability. `hop list wa --json` shows archived Work entries, and `hop list --favourites --json` shows favourites. `hop list --json` returns the full registry.
+- JSON rows expose `name`, `path`, `domain`, `available`, and `jump_root`. The domain is `personal`, `work`, `personal-archive` or `work-archive`. Hop reads the favourite flag internally and applies them when selecting a view. Human lists use stderr. File-only clients can read `config.toml` directly.
 
 ## Installation and data
 

@@ -7,8 +7,6 @@ use std::path::{Component, Path, PathBuf};
 use crate::registry::{Domain, Scope};
 
 pub const VERSION: u32 = 6;
-const SPLIT_ROUTING_HELP: &str =
-    "Found split routing files. Run `hop migrate` to preview a version 6 config.";
 const EXAMPLE_SECTION: &str = r#"# Short names for the domains. Use `hop w a2`, `hop w/a2` or `hop work a2`.
 [domains]
 personal = "p"
@@ -118,12 +116,8 @@ pub struct Section {
     pub jump_root: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_archived: bool,
-    #[serde(
-        default,
-        rename = "is_starred",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub is_favourite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_starred: bool,
     pub items: Vec<Item>,
 }
 
@@ -140,12 +134,8 @@ pub struct ItemRecord {
     path: PathBuf,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     is_archived: bool,
-    #[serde(
-        default,
-        rename = "is_starred",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    is_favourite: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_starred: bool,
 }
 
 impl Item {
@@ -161,7 +151,7 @@ pub(crate) struct Destination {
     pub path: PathBuf,
     pub jump_root: bool,
     pub is_archived: bool,
-    pub is_favourite: bool,
+    pub is_starred: bool,
 }
 
 impl Section {
@@ -171,14 +161,14 @@ impl Section {
                 path: self.root.clone(),
                 jump_root: true,
                 is_archived: self.is_archived,
-                is_favourite: self.is_favourite,
+                is_starred: self.is_starred,
             })
             .into_iter()
             .chain(self.items.iter().map(|item| Destination {
                 path: self.root.join(item.path()),
                 jump_root: false,
                 is_archived: matches!(item, Item::Record(record) if record.is_archived),
-                is_favourite: matches!(item, Item::Record(record) if record.is_favourite),
+                is_starred: matches!(item, Item::Record(record) if record.is_starred),
             }))
     }
 }
@@ -199,9 +189,6 @@ impl Config {
             Ok(text) => Self::parse(&text)
                 .map(Some)
                 .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && home.join("routing").is_dir() => {
-                Err(SPLIT_ROUTING_HELP.into())
-            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
@@ -211,7 +198,7 @@ impl Config {
         let config: Self = toml::from_str(text).map_err(|e| format!("{e}"))?;
         if config.version != VERSION {
             return Err(format!(
-                "Unsupported config version {}. Use version 6. Run `hop migrate` for version 5 routing.",
+                "Unsupported config version {}. Use version 6.",
                 config.version
             ));
         }
@@ -247,7 +234,7 @@ impl Config {
                     section.root.display()
                 ));
             }
-            if !section.jump_root && (section.is_archived || section.is_favourite) {
+            if !section.jump_root && (section.is_archived || section.is_starred) {
                 return Err(format!(
                     "Section root flags require jump_root = true: {}",
                     section.root.display()
@@ -299,10 +286,6 @@ pub(crate) fn create_example(home: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    if home.join("routing").is_dir() {
-        return Err(io::Error::other(SPLIT_ROUTING_HELP));
-    }
-
     fs::create_dir_all(home)?;
     let mut temporary = tempfile::NamedTempFile::new_in(home)?;
     write!(temporary, "version = {VERSION}\n\n{EXAMPLE_SECTION}")?;
@@ -328,91 +311,6 @@ pub(crate) fn identity(path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-/// Return a complete preview. This function never opens an input for writing.
-pub fn migrate(home: &Path) -> Result<String, String> {
-    let path = home.join("config.toml");
-    let routing = home.join("routing");
-    let mut config = match fs::read_to_string(&path) {
-        Ok(text) => {
-            // With split v5 routing the old reader only consulted these shared settings.
-            // Legacy section or project lists in this file were inactive.
-            #[derive(Deserialize)]
-            struct Settings {
-                version: Option<u32>,
-                scan_root: Option<PathBuf>,
-                #[serde(default)]
-                scan_all_drives: bool,
-                #[serde(default)]
-                excluded: Vec<PathBuf>,
-            }
-            let settings: Settings =
-                toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            if !routing.is_dir() {
-                let mut single: Config =
-                    toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-                if single.version != 5 {
-                    return Err(
-                        "Migration requires version 5 routing or a single version 5 config.".into(),
-                    );
-                }
-                single.version = VERSION;
-                single.validate()?;
-                return toml::to_string(&single).map_err(|e| e.to_string());
-            }
-            if !(1..=5).contains(&settings.version.unwrap_or(1)) {
-                return Err(format!(
-                    "Expected pre-migration settings in {}",
-                    path.display()
-                ));
-            }
-            Config {
-                version: VERSION,
-                scan_root: settings.scan_root,
-                scan_all_drives: settings.scan_all_drives,
-                excluded: settings.excluded,
-                domains: DomainAliases::default(),
-                sections: vec![],
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Config {
-            version: VERSION,
-            scan_root: None,
-            scan_all_drives: false,
-            excluded: vec![],
-            domains: DomainAliases::default(),
-            sections: vec![],
-        },
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    for scope in Scope::ALL {
-        let source = routing.join(format!("{}.toml", scope.name()));
-        let raw = match fs::read_to_string(&source) {
-            Err(e) if scope == Scope::Archive && e.kind() == io::ErrorKind::NotFound => continue,
-            result => result.map_err(|e| format!("{}: {e}", source.display()))?,
-        };
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Routes {
-            version: u32,
-            #[serde(default)]
-            sections: Vec<Section>,
-        }
-        let routes: Routes =
-            toml::from_str(&raw).map_err(|e| format!("{}: {e}", source.display()))?;
-        if routes.version != 5 {
-            return Err(format!("{} requires version = 5", source.display()));
-        }
-        config
-            .sections
-            .extend(routes.sections.into_iter().map(|mut section| {
-                section.scope = scope;
-                section
-            }));
-    }
-    config.validate()?;
-    toml::to_string(&config).map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,10 +326,13 @@ mod tests {
         let canonical = toml::to_string(&config).unwrap();
         assert_eq!(canonical.matches("is_starred = true").count(), 2);
         Config::parse(&canonical).unwrap();
-        let legacy_root = text.replace("\nis_starred=", "\nis_favourite=");
-        let legacy_item = text.replace(", is_starred=", ", is_favourite=");
-        assert!(Config::parse(&legacy_root).is_err());
-        assert!(Config::parse(&legacy_item).is_err());
+        // Unknown flags, such as the removed is_favourite key, are rejected.
+        for unknown in [
+            text.replace("\nis_starred=", "\nis_favourite="),
+            text.replace(", is_starred=", ", is_favourite="),
+        ] {
+            assert!(Config::parse(&unknown).is_err());
+        }
     }
 
     #[test]

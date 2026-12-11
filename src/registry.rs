@@ -11,22 +11,10 @@ pub enum Scope {
     #[default]
     Personal,
     Work,
-    Archive,
 }
 
-impl Scope {
-    pub const ALL: [Self; 3] = [Self::Personal, Self::Work, Self::Archive];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Personal => "personal",
-            Self::Work => "work",
-            Self::Archive => "archive",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Domain {
     Personal,
     Work,
@@ -51,24 +39,12 @@ impl Domain {
         }
     }
 
-    /// The retired numeric code, used only to explain the replacement.
-    fn from_retired_number(input: &str) -> Option<Self> {
-        match input {
-            "1" => Some(Self::Personal),
-            "2" => Some(Self::Work),
-            "3" => Some(Self::PersonalArchive),
-            "4" => Some(Self::WorkArchive),
-            _ => None,
-        }
-    }
-
-    fn for_entry(scope: Scope, archived: bool) -> Option<Self> {
+    fn for_entry(scope: Scope, archived: bool) -> Self {
         match (scope, archived) {
-            (Scope::Personal, false) => Some(Self::Personal),
-            (Scope::Work, false) => Some(Self::Work),
-            (Scope::Personal, true) => Some(Self::PersonalArchive),
-            (Scope::Work, true) => Some(Self::WorkArchive),
-            (Scope::Archive, _) => None,
+            (Scope::Personal, false) => Self::Personal,
+            (Scope::Work, false) => Self::Work,
+            (Scope::Personal, true) => Self::PersonalArchive,
+            (Scope::Work, true) => Self::WorkArchive,
         }
     }
 }
@@ -79,13 +55,11 @@ pub type DestinationNames = BTreeMap<PathBuf, String>;
 pub struct Entry {
     pub name: String,
     pub path: PathBuf,
-    pub scope: Scope,
+    pub domain: Domain,
     pub available: bool,
     pub jump_root: bool,
     #[serde(skip)]
-    pub domain: Option<Domain>,
-    #[serde(skip)]
-    pub is_favourite: bool,
+    pub is_starred: bool,
     #[serde(skip)]
     pub section_root: PathBuf,
 }
@@ -126,14 +100,9 @@ impl Registry {
                         path.join(".git").exists()
                     },
                     path,
-                    scope: if destination.is_archived {
-                        Scope::Archive
-                    } else {
-                        section.scope
-                    },
                     jump_root: destination.jump_root,
                     domain: Domain::for_entry(section.scope, destination.is_archived),
-                    is_favourite: destination.is_favourite,
+                    is_starred: destination.is_starred,
                     section_root: section.root.clone(),
                 }
             }));
@@ -178,40 +147,10 @@ impl Registry {
         Domain::ALL.map(|domain| self.alias(domain)).join(", ")
     }
 
-    /// Explain how to rewrite a code that lacks a domain, such as `a2` or the retired `2a2`.
-    pub fn missing_domain_hint(&self, input: &str) -> Option<String> {
-        let input = input.trim();
-        let retired = input
-            .split_at_checked(1)
-            .filter(|(_, code)| selector_shaped(code))
-            .and_then(|(number, code)| Some((Domain::from_retired_number(number)?, code)));
-        let (domain, code) = match retired {
-            Some((domain, code)) => (Some(domain), code),
-            None if selector_shaped(input) => (None, input),
-            None => return None,
-        };
-        let code = code.to_ascii_lowercase();
-        Some(match domain {
-            Some(domain) => {
-                let alias = self.alias(domain);
-                format!(
-                    "Domain numbers were replaced by letters. Use `hop {alias} {code}` or `hop {alias}/{code}`."
-                )
-            }
-            None => {
-                let alias = self.alias(Domain::Work);
-                format!(
-                    "Add a domain before {code}, as in `hop {alias} {code}` or `hop {alias}/{code}`. Domains: {}.",
-                    self.alias_list()
-                )
-            }
-        })
-    }
-
     pub fn in_domain(&self, domain: Option<Domain>) -> impl Iterator<Item = &Entry> {
         self.entries
             .iter()
-            .filter(move |entry| domain.is_none_or(|value| entry.domain == Some(value)))
+            .filter(move |entry| domain.is_none_or(|value| entry.domain == value))
     }
 
     pub fn lookup(&self, name: &str) -> Result<&Path, String> {
@@ -293,11 +232,11 @@ impl Registry {
         {
             for (group, sector) in self.sectors(domain).into_iter().enumerate() {
                 let prefix = format!("{}/{}", self.alias(domain), label_for_index(group));
-                if let Some(root) = sector.root_entry.filter(|entry| entry.is_favourite) {
+                if let Some(root) = sector.root_entry.filter(|entry| entry.is_starred) {
                     rows.push((format!("{prefix}0"), root));
                 }
                 for (index, entry) in sector.items.into_iter().enumerate() {
-                    if entry.is_favourite {
+                    if entry.is_starred {
                         rows.push((format!("{prefix}{}", index + 1), entry));
                     }
                 }
@@ -334,18 +273,18 @@ pub fn select<'a>(
     let position = position
         .parse::<usize>()
         .map_err(|_| "Expected a selector such as A1")?;
-    let (path, is_favourite) = match position.checked_sub(1) {
+    let (path, is_starred) = match position.checked_sub(1) {
         Some(i) => {
             let entry = sector.items.get(i).ok_or("No such project")?;
-            (entry.path.as_path(), entry.is_favourite)
+            (entry.path.as_path(), entry.is_starred)
         }
         None if sector.root.is_dir() => (
             sector.root,
-            sector.root_entry.is_some_and(|entry| entry.is_favourite),
+            sector.root_entry.is_some_and(|entry| entry.is_starred),
         ),
         None => return Err("Section root is unavailable"),
     };
-    if favourites && !is_favourite {
+    if favourites && !is_starred {
         return Err("Destination is not a favourite");
     }
     Ok(path)
@@ -562,32 +501,6 @@ mod tests {
             "wa2",
         ] {
             assert_eq!(registry.domain_code(input), None, "{input}");
-        }
-    }
-
-    #[test]
-    fn codes_without_a_domain_explain_the_new_form() {
-        let registry = registry_with("[domains]\nwork='job'\n");
-        let retired = registry.missing_domain_hint("2A1").unwrap();
-        assert!(
-            retired.contains("`hop job a1`") && retired.contains("`hop job/a1`"),
-            "{retired}"
-        );
-        assert!(
-            registry
-                .missing_domain_hint("4aa0")
-                .unwrap()
-                .contains("`hop wa aa0`")
-        );
-        for bare in ["a2", "ab2", " A 1 "] {
-            let hint = registry.missing_domain_hint(bare).unwrap();
-            assert!(
-                hint.contains("Add a domain") && hint.contains("p, job, pa, wa"),
-                "{hint}"
-            );
-        }
-        for other in ["api", "12", "5a2x", "w/a2", ""] {
-            assert_eq!(registry.missing_domain_hint(other), None, "{other}");
         }
     }
 

@@ -7,7 +7,9 @@ Tracks real product and release progress.
 - Name domains by letters instead of numbers: `p` (personal), `w` (work), `pa` (personal-archive) and `wa` (work-archive), or by their full names. Set your own aliases in the optional `[domains]` table of `config.toml`.
 - Jump with the domain and code as separate words or with a slash: `hop w a1`, `hop w/a1` or `hop work a1`. Favourites show codes such as `w/A2`.
 - Remove the default domain and `--set-default-domain`. A code always needs its domain. `hop -f 1` ranks across all domains, `hop -f w 1` ranks within Work, and `hop list` without a domain shows every domain.
-- Retire numeric domain codes such as `2A1`. Hop names the replacement when one is used. Code-shaped and numeric words now resolve as project names.
+- Retire numeric domain codes such as `2A1`. A word without a domain, such as `a1` or `12`, is looked up only as a project name.
+- Remove legacy support: `hop migrate` and version 5 `routing/` files, `scope = "archive"` sections, version 1 history, the `hop domains` command (the domain picker shows the same table), and `--all-domains`/`--all-scopes` (`hop list --json` returns the full registry). The installer no longer supports releases older than the shell loader.
+- JSON rows report `domain` (`personal`, `work`, `personal-archive` or `work-archive`) instead of `scope`.
 
 ## [0.8.3] - 2026-12-05
 
