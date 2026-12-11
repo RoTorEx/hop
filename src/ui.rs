@@ -110,14 +110,19 @@ pub fn render(
 pub(crate) fn render_domains(
     out: &mut impl Write,
     registry: &Registry,
-    default: Option<Domain>,
     color: bool,
 ) -> io::Result<()> {
     heading(out, color, "Domains", "--------------")?;
+    let width = Domain::ALL
+        .iter()
+        .map(|&domain| registry.alias(domain).len())
+        .max()
+        .unwrap_or(0)
+        .max("KEY".len());
     writeln!(
         out,
-        "\n  {:<2} {:<16} {:>8} {:>9}  DEFAULT",
-        "#", "DOMAIN", "PROJECTS", "AVAILABLE"
+        "\n  {:<width$} {:<16} {:>8} {:>9}",
+        "KEY", "DOMAIN", "PROJECTS", "AVAILABLE"
     )?;
     for domain in Domain::ALL {
         let items = registry
@@ -129,11 +134,14 @@ pub(crate) fn render_domains(
             count += 1;
             available += usize::from(entry.available);
         }
-        let marker = if Some(domain) == default { "*" } else { "" };
         writeln!(
             out,
-            "  {}  {:<16} {count:>8} {available:>9}  {marker}",
-            paint(color, CYAN, domain.number()),
+            "  {} {:<16} {count:>8} {available:>9}",
+            paint(
+                color,
+                CYAN,
+                format_args!("{:<width$}", registry.alias(domain))
+            ),
             domain.name()
         )?;
     }

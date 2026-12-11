@@ -212,11 +212,24 @@ fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
         ],
     );
     let original = fs::read(&config).unwrap();
-    assert_eq!(stdout(w.run(&["a1"])), p.join("12").to_str().unwrap());
-    assert_eq!(stdout(w.run(&["2a0"])), work.to_str().unwrap());
+    assert_eq!(stdout(w.run(&["p", "a1"])), p.join("12").to_str().unwrap());
+    assert_eq!(stdout(w.run(&["w/a0"])), work.to_str().unwrap());
     assert_eq!(
         stdout(w.run(&["RePo-2"])),
         p.join("repo-2").to_str().unwrap()
+    );
+    // Without a domain prefix, code-shaped and numeric words are plain names.
+    for name in ["A1", "12"] {
+        assert_eq!(stdout(w.run(&[name])), p.join(name).to_str().unwrap());
+    }
+    // A slash keeps its name meaning unless a domain precedes a group code.
+    assert_eq!(
+        stdout(w.run(&["web/api"])),
+        p.join("web/api").to_str().unwrap()
+    );
+    assert_eq!(
+        stdout(w.run(&["work/api"])),
+        work.join("api").to_str().unwrap()
     );
     for name in ["A1", "12", "list"] {
         assert_eq!(
@@ -248,17 +261,26 @@ fn single_registry_drives_jumps_literal_lookup_and_domain_json() {
         false
     );
     assert!(entries.iter().all(|e| e.as_object().unwrap().len() == 5));
-    assert_eq!(
-        serde_json::from_str::<Vec<serde_json::Value>>(&stdout(w.run(&["list", "work", "--json"])))
+    for domain in ["work", "w", "W"] {
+        assert_eq!(
+            serde_json::from_str::<Vec<serde_json::Value>>(&stdout(
+                w.run(&["list", domain, "--json"])
+            ))
             .unwrap()
             .len(),
-        2
-    );
+            2
+        );
+    }
+    // A JSON list without a domain covers the full registry.
+    assert_eq!(stdout(w.run(&["list", "--json"])), stdout(json));
     let list = ok(w.run(&["list"]));
     assert!(list.stdout.is_empty());
     let ui = String::from_utf8(list.stderr).unwrap();
     assert!(ui.find("repo-2").unwrap() < ui.find("repo-10").unwrap());
     assert!(!ui.contains("offline"));
+    // A human list without a domain shows each domain that has destinations.
+    assert!(ui.find("Projects (personal)").unwrap() < ui.find("Projects (work)").unwrap());
+    assert!(!ui.contains("personal-archive"), "{ui}");
     assert_eq!(fs::read(config).unwrap(), original);
     assert!(!home.join("history.toml").exists());
 }
@@ -287,43 +309,87 @@ fn direct_selectors_and_lists_partition_items_into_four_domains() {
     );
     let original = fs::read(&config).unwrap();
 
-    for (number, domain, root, item, scope) in [
-        ("1", "personal", &personal, "repo", "personal"),
-        ("2", "work", &work, "repo", "work"),
-        ("3", "personal-archive", &personal, "retired", "archive"),
-        ("4", "work-archive", &work, "retired", "archive"),
+    for (alias, domain, root, item, scope) in [
+        ("p", "personal", &personal, "repo", "personal"),
+        ("w", "work", &work, "repo", "work"),
+        ("pa", "personal-archive", &personal, "retired", "archive"),
+        ("wa", "work-archive", &work, "retired", "archive"),
     ] {
-        assert_eq!(Path::new(&stdout(w.run(&[&format!("{number}a0")]))), root);
+        // Three words, a slash, a full domain name, and mixed case all select the same root.
+        for args in [
+            vec![alias, "a0"],
+            vec![domain, "A0"],
+            vec![&*format!("{alias}/a0")],
+            vec![&*format!("{}/A0", alias.to_uppercase())],
+            vec![&*format!("{domain}/a0")],
+            vec![alias, " a 0 "],
+        ] {
+            assert_eq!(Path::new(&stdout(w.run(&args))), root, "{args:?}");
+        }
         let expected = root.join(item);
+        assert_eq!(Path::new(&stdout(w.run(&[alias, "A1"]))), expected);
         assert_eq!(
-            Path::new(&stdout(w.run(&[&format!("{number}A1")]))),
+            Path::new(&stdout(w.run(&[&format!("{alias}/A1")]))),
             expected
         );
-        let selection = ok(w.run_with_input(&[number], "A1\n"));
-        let menu = String::from_utf8_lossy(&selection.stderr);
-        assert!(menu.contains(&format!("Projects ({domain})")), "{menu}");
-        assert!(!menu.contains("choose domain"), "{menu}");
-        assert_eq!(Path::new(&stdout(selection)), expected);
+        for opener in [alias, domain] {
+            let selection = ok(w.run_with_input(&[opener], "A1\n"));
+            let menu = String::from_utf8_lossy(&selection.stderr);
+            assert!(menu.contains(&format!("Projects ({domain})")), "{menu}");
+            assert!(!menu.contains("choose domain"), "{menu}");
+            assert_eq!(Path::new(&stdout(selection)), expected);
+        }
         let list = stdout(w.run(&["list", domain, "--json"]));
-        assert_eq!(list, stdout(w.run(&["list", number, "--json"])));
+        assert_eq!(list, stdout(w.run(&["list", alias, "--json"])));
         let rows: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["path"], serde_json::json!(expected));
         assert_eq!(rows[0]["scope"], scope);
     }
-    let invalid = w.run(&["5"]);
-    assert!(!invalid.status.success() && invalid.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("Expected a domain number"));
-    assert_eq!(
-        Path::new(&stdout(w.run_with_input(&[], "2\na1\n"))),
-        work.join("repo")
-    );
+    for (args, message) in [
+        (
+            &["2a1"][..],
+            "Domain numbers were replaced by letters. Use `hop w a1`",
+        ),
+        (&["4A1"], "`hop wa a1` or `hop wa/a1`"),
+        (&["a1"], "Add a domain before a1"),
+        (&["2", "a1"], "Unknown domain \"2\". Use p, w, pa, wa"),
+        (&["x", "a1"], "Unknown domain \"x\""),
+        (&["5"], "Unknown destination: 5"),
+        (&["w", "1"], "Expected a group code such as a1 after w"),
+        (&["w", "z1"], "No such sector"),
+        (&["~", "a1"], "Unknown domain \"~\""),
+    ] {
+        let invalid = w.run(args);
+        assert!(
+            !invalid.status.success() && invalid.stdout.is_empty(),
+            "{args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&invalid.stderr);
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+    assert!(!w.run(&["w", "a", "1"]).status.success());
+    for (input, expected) in [
+        ("w\na1\n", "repo"),
+        ("Work\na1\n", "repo"),
+        ("2\nw\na1\n", "repo"),
+    ] {
+        let selection = ok(w.run_with_input(&[], input));
+        let menu = String::from_utf8_lossy(&selection.stderr);
+        assert!(menu.contains("choose domain <p|w|pa|wa>"), "{menu}");
+        assert_eq!(
+            Path::new(&stdout(selection)),
+            work.join(expected),
+            "{input:?}"
+        );
+    }
     assert_eq!(
         Path::new(&stdout(w.run(&["path", "legacy-repo"]))),
         legacy_repo
     );
     let all = stdout(w.run(&["list", "--all-scopes", "--json"]));
     assert_eq!(all, stdout(w.run(&["list", "--all-domains", "--json"])));
+    assert_eq!(all, stdout(w.run(&["list", "--json"])));
     let rows: Vec<serde_json::Value> = serde_json::from_str(&all).unwrap();
     assert_eq!(rows.len(), 6);
     let legacy_row = rows
@@ -392,16 +458,27 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
     )
     .unwrap();
 
-    let selection = ok(w.run_with_input(&["-s"], "2A2\n"));
+    let selection = ok(w.run_with_input(&["-s"], "2A2\na2\nw/A2\n"));
     let menu = String::from_utf8_lossy(&selection.stderr);
-    for code in ["1A2", "2A2", "4A0", "4A1"] {
+    for code in ["p/A2", "w/A2", "wa/A0", "wa/A1"] {
         assert!(menu.contains(code), "Missing {code} in {menu}");
     }
     for name in ["ordinary", "alpha", "offline"] {
         assert!(!menu.contains(name), "Unexpected {name} in {menu}");
     }
+    assert!(menu.contains("<domain>/<sector><position>"), "{menu}");
+    assert_eq!(
+        menu.matches("Expected a favourite code with its domain")
+            .count(),
+        2,
+        "{menu}"
+    );
     assert_eq!(Path::new(&stdout(selection)), work.join("marked"));
-    let selection = ok(w.run_with_input(&["-s", "2"], "4A0\n2A2\n"));
+    assert_eq!(
+        Path::new(&stdout(w.run_with_input(&["-s"], "wa a0\n"))),
+        work
+    );
+    let selection = ok(w.run_with_input(&["-s", "w"], "wa/A0\na2\n"));
     let menu = String::from_utf8_lossy(&selection.stderr);
     assert!(menu.contains("Favourite projects (work)"), "{menu}");
     assert!(
@@ -410,15 +487,20 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
     );
     assert_eq!(Path::new(&stdout(selection)), work.join("marked"));
     assert_eq!(
-        Path::new(&stdout(w.run(&["--favourites", "2a2"]))),
+        Path::new(&stdout(w.run_with_input(&["-s", "work"], "w a2\n"))),
         work.join("marked")
     );
-    assert_eq!(Path::new(&stdout(w.run(&["-s", "4a0"]))), work);
-    let unmarked = w.run(&["-s", "2A1"]);
-    assert!(
-        !unmarked.status.success() && unmarked.stdout.is_empty(),
-        "{unmarked:?}"
-    );
+    for args in [&["--favourites", "w", "a2"][..], &["-s", "w/a2"]] {
+        assert_eq!(Path::new(&stdout(w.run(args))), work.join("marked"));
+    }
+    assert_eq!(Path::new(&stdout(w.run(&["-s", "wa/a0"]))), work);
+    for args in [&["-s", "w/A1"][..], &["-s", "w", "a1"], &["-s", "alpha"]] {
+        let unmarked = w.run(args);
+        assert!(
+            !unmarked.status.success() && unmarked.stdout.is_empty(),
+            "{unmarked:?}"
+        );
+    }
     assert_eq!(
         Path::new(&stdout(w.run(&["-fs", "1"]))),
         work.join("retired")
@@ -435,9 +517,52 @@ fn favourites_keep_group_codes_and_rank_only_marked_destinations() {
         work.join("marked")
     );
     assert_eq!(
-        Path::new(&stdout(w.run_with_input(&["--frequent"], "2\n1\n"))),
+        Path::new(&stdout(w.run_with_input(&["--frequent"], "w\n1\n"))),
         work.join("alpha")
     );
+    // Positions rank across domains unless a domain precedes them.
+    assert_eq!(Path::new(&stdout(w.run(&["-f", "1"]))), work.join("alpha"));
+    assert_eq!(
+        Path::new(&stdout(w.run(&["-f", "2"]))),
+        work.join("retired")
+    );
+    for args in [&["-f", "w", "2"][..], &["-f", "w/2"], &["-f", "work", "2"]] {
+        assert_eq!(
+            Path::new(&stdout(w.run(args))),
+            work.join("marked"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        Path::new(&stdout(w.run(&["-f", "wa", "1"]))),
+        work.join("retired")
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run(&["-fs", "w", "1"]))),
+        work.join("marked")
+    );
+    assert_eq!(
+        Path::new(&stdout(w.run_with_input(&["-f", "w"], "1\n"))),
+        work.join("alpha")
+    );
+    // A group code still works with -f once a domain is named.
+    assert_eq!(
+        Path::new(&stdout(w.run(&["-f", "w", "a2"]))),
+        work.join("marked")
+    );
+    let frequent = String::from_utf8(ok(w.run(&["list", "-f"])).stderr).unwrap();
+    // Without a domain the ranked list spans every domain.
+    assert!(frequent.contains("- Frequent projects -"), "{frequent}");
+    for (higher, lower) in [
+        ("alpha", "retired"),
+        ("retired", "marked"),
+        ("marked", "special"),
+    ] {
+        assert!(
+            frequent.find(higher).unwrap() < frequent.find(lower).unwrap(),
+            "{frequent}"
+        );
+    }
 }
 
 #[test]
@@ -466,13 +591,13 @@ fn root_selectors_follow_visible_section_labels_past_z() {
             "{listing}"
         );
         let expected = w.0.join(section);
-        assert_eq!(Path::new(&stdout(w.run(&[selector]))), expected);
+        assert_eq!(Path::new(&stdout(w.run(&["p", selector]))), expected);
         assert_eq!(
-            Path::new(&stdout(w.run(&[&format!("1{heading}0")]))),
+            Path::new(&stdout(w.run(&[&format!("p/{heading}0")]))),
             expected
         );
     }
-    let missing = w.run(&["AB0"]);
+    let missing = w.run(&["p", "AB0"]);
     assert!(!missing.status.success() && missing.stdout.is_empty());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("No such sector"));
 }
@@ -493,16 +618,23 @@ fn spaced_jump_targets_keep_literal_names_and_resolve_selectors() {
             &["1A3", "3d-tools", "A 1", "A 2", "alpha", "omega"],
         )],
     );
-    for (target, item) in [
-        ("a 5", "omega"),
-        (" A5 ", "omega"),
-        (" alpha ", "alpha"),
-        ("A 2", "A 2"),
-        ("A1", "1A3"),
-        ("1a3", "A 2"),
-        ("3d-tools", "3d-tools"),
+    for (args, item) in [
+        (&["p", "a 5"][..], "omega"),
+        (&["p", " A5 "], "omega"),
+        (&["p a 5"], "omega"),
+        (&[" p/A5 "], "omega"),
+        (&[" alpha "], "alpha"),
+        (&["A 2"], "A 2"),
+        (&["p", "A1"], "1A3"),
+        (&["1a3"], "1A3"),
+        (&["p", "a3"], "A 2"),
+        (&["3d-tools"], "3d-tools"),
     ] {
-        assert_eq!(stdout(w.run(&[target])), group.join(item).to_str().unwrap());
+        assert_eq!(
+            stdout(w.run(args)),
+            group.join(item).to_str().unwrap(),
+            "{args:?}"
+        );
     }
     let unavailable = w.run(&["A 1"]);
     assert!(!unavailable.status.success() && unavailable.stdout.is_empty());
@@ -658,7 +790,7 @@ fn explicit_migration_reconciles_every_scope_and_preserves_input_and_history() {
 }
 
 #[test]
-fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
+fn domains_table_and_moved_history_are_independent_of_configuration_writes() {
     let w = Workspace::new();
     let home = w.0.join(".hop");
     let old = w.0.join("tools");
@@ -670,27 +802,26 @@ fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
     );
     let original = fs::read(&config).unwrap();
     let domains = String::from_utf8(ok(w.run(&["domains"])).stderr).unwrap();
-    assert!(domains.contains("PROJECTS") && domains.contains("AVAILABLE"));
-    assert_eq!(
+    assert!(
+        domains.contains("KEY") && domains.contains("PROJECTS") && domains.contains("AVAILABLE")
+    );
+    assert!(!domains.contains("DEFAULT"), "{domains}");
+    let row = |key: &str| {
         domains
             .lines()
-            .find(|line| line.split_whitespace().next() == Some("1"))
+            .find(|line| line.split_whitespace().next() == Some(key))
             .unwrap()
             .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect::<Vec<_>>(),
-        ["1", "personal", "2", "1", "*"]
-    );
-    assert!(
-        ok(w.run(&["--set-default-domain", "work"]))
-            .stdout
-            .is_empty()
-    );
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(row("p"), ["p", "personal", "2", "1"]);
+    assert_eq!(row("wa"), ["wa", "work-archive", "0", "0"]);
+    // The retired default-domain option is gone and leaves no state behind.
+    let retired = w.run(&["--set-default-domain", "work"]);
+    assert!(!retired.status.success() && retired.stdout.is_empty());
+    assert!(!home.join("default-scope").exists());
     assert_eq!(fs::read(&config).unwrap(), original);
-    assert_eq!(
-        fs::read_to_string(home.join("default-scope")).unwrap(),
-        "work\n"
-    );
     ok(w.run(&["--record-jump", old.join("hop").to_str().unwrap()]));
     fs::rename(&old, &new).unwrap();
     save(
@@ -701,31 +832,24 @@ fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
             r#"[{path = "hop", is_archived = true}]"#,
         )],
     );
-    let archived = fs::read(&config).unwrap();
-    ok(w.run(&["--set-default-domain", "personal-archive"]));
-    assert_eq!(fs::read(&config).unwrap(), archived);
-    assert_eq!(
-        fs::read_to_string(home.join("default-scope")).unwrap(),
-        "personal-archive\n"
-    );
+    // A stale default from an older release is ignored.
+    fs::write(home.join("default-scope"), "archive\n").unwrap();
     assert_eq!(stdout(w.run(&["hop"])), new.join("hop").to_str().unwrap());
     assert_eq!(
         stdout(w.run(&["--frequent", "1"])),
         new.join("hop").to_str().unwrap()
     );
     assert_eq!(
-        stdout(w.run(&["-f", "1"])),
+        stdout(w.run(&["-f", "pa", "1"])),
         new.join("hop").to_str().unwrap()
     );
-    let empty_domain = w.run(&["1"]);
+    let empty_domain = w.run(&["p"]);
     assert!(!empty_domain.status.success() && empty_domain.stdout.is_empty());
     assert!(String::from_utf8_lossy(&empty_domain.stderr).contains("No available destinations"));
-    fs::write(home.join("default-scope"), "archive\n").unwrap();
-    let old_default = w.run(&["A1"]);
-    assert!(!old_default.status.success() && old_default.stdout.is_empty());
-    let diagnostic = String::from_utf8_lossy(&old_default.stderr);
-    assert!(diagnostic.contains("archive") && diagnostic.contains("--set-default-domain"));
-    assert_eq!(stdout(w.run(&["3A1"])), new.join("hop").to_str().unwrap());
+    let bare = w.run(&["A1"]);
+    assert!(!bare.status.success() && bare.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&bare.stderr).contains("Add a domain before a1"));
+    assert_eq!(stdout(w.run(&["pa/A1"])), new.join("hop").to_str().unwrap());
     ok(w.run(&["--record-jump", new.join("hop").to_str().unwrap()]));
     assert!(
         String::from_utf8_lossy(&ok(w.run(&["stats"])).stderr)
@@ -741,6 +865,79 @@ fn default_domain_and_moved_history_are_independent_of_configuration_writes() {
                 .mode()
                 & 0o777,
             0o600
+        );
+    }
+}
+
+#[test]
+fn configured_domain_aliases_replace_the_defaults_everywhere() {
+    let w = Workspace::new();
+    let home = w.0.join(".hop");
+    let personal = w.0.join("mine");
+    let work = w.0.join("company");
+    for path in [personal.join("notes"), work.join("api")] {
+        fs::create_dir_all(path.join(".git")).unwrap();
+    }
+    let config = save(
+        &home,
+        &[
+            "[domains]\npersonal = \"me\"\nwork = \"job\"\n".to_owned(),
+            section(&personal, "personal", r#"["notes"]"#),
+            section(&work, "work", r#"[{path = "api", is_starred = true}]"#),
+        ],
+    );
+    let original = fs::read(&config).unwrap();
+    for args in [
+        &["job", "a1"][..],
+        &["job/a1"],
+        &["JOB", "A1"],
+        &["work", "a1"],
+        &["-s", "job", "a1"],
+    ] {
+        assert_eq!(
+            Path::new(&stdout(w.run(args))),
+            work.join("api"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        Path::new(&stdout(w.run(&["me", "a1"]))),
+        personal.join("notes")
+    );
+    // An omitted alias keeps its default; a replaced alias stops working.
+    let replaced = w.run(&["w", "a1"]);
+    assert!(!replaced.status.success() && replaced.stdout.is_empty());
+    let message = String::from_utf8_lossy(&replaced.stderr);
+    assert!(message.contains("Use me, job, pa, wa"), "{message}");
+    let hint = String::from_utf8_lossy(&w.run(&["2a1"]).stderr).into_owned();
+    assert!(hint.contains("`hop job a1`"), "{hint}");
+    let domains = String::from_utf8(ok(w.run(&["domains"])).stderr).unwrap();
+    assert!(
+        domains.contains("  job ") && domains.contains("  pa "),
+        "{domains}"
+    );
+    let favourites = String::from_utf8(ok(w.run(&["list", "-s"])).stderr).unwrap();
+    assert!(favourites.contains("job/A1"), "{favourites}");
+    let selection = ok(w.run_with_input(&[], "job\na1\n"));
+    assert!(String::from_utf8_lossy(&selection.stderr).contains("<me|job|pa|wa>"));
+    assert_eq!(Path::new(&stdout(selection)), work.join("api"));
+    assert_eq!(
+        stdout(w.run(&["list", "job", "--json"])),
+        stdout(w.run(&["list", "work", "--json"]))
+    );
+    assert_eq!(fs::read(&config).unwrap(), original);
+
+    save(&home, &["[domains]\nwork = \"p\"\n".to_owned()]);
+    for args in [&["config"][..], &["list"], &["p"]] {
+        let invalid = w.run(args);
+        assert!(
+            !invalid.status.success() && invalid.stdout.is_empty(),
+            "{args:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&invalid.stderr)
+                .contains("Domains personal and work share the alias"),
+            "{invalid:?}"
         );
     }
 }
@@ -848,7 +1045,7 @@ fn recording_uses_the_home_selected_before_changing_directory() {
     fs::create_dir_all(group.join("alpha/.git")).unwrap();
     save(&home, &[routes(&group, "personal", false, &["alpha"])]);
     let run = Command::new("bash")
-        .args(["-c", r#"eval "$("$BINARY" --shell-init)"; hop A1"#])
+        .args(["-c", r#"eval "$("$BINARY" --shell-init)"; hop p A1"#])
         .current_dir(&w.0)
         .env("HOME", &w.0)
         .env("HOP_HOME", "relative-kit")
@@ -947,24 +1144,28 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
         hop list --json
         test "$PWD" = "$start"
         hop list
-        if hop Z999; then exit 13; fi
+        if hop p Z999; then exit 13; fi
         test "$PWD" = "$start"
-        hop --copy-path A0
+        if hop a1; then exit 15; fi
+        test "$PWD" = "$start"
+        hop --copy-path p/A0
         test "$(cat "$HOP_TEST_COPY")" = "$SECTION_ROOT"
         test "$PWD" = "$start"
-        hop -c a1
+        hop -c p a1
         test "$(cat "$HOP_TEST_COPY")" = "$DEST"
         test "$PWD" = "$start"
         hop -fsc 1
         test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
         test "$PWD" = "$start"
-        hop -c 2a1
+        hop -c w/a1
         test "$(cat "$HOP_TEST_COPY")" = "$WORK_DEST"
         test "$PWD" = "$start"
-        hop a1
+        hop p a1
         test "$PWD" = "$DEST"
-        hop <<< $'1\na0'
+        hop <<< $'p\na0'
         test "$PWD" = "$SECTION_ROOT"
+        hop w/a1
+        test "$PWD" = "$WORK_DEST"
         hop '~'
         test "$PWD" = "$KIT"
     "#;
@@ -988,11 +1189,11 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
             .unwrap();
         let body = ok(output);
         let rows: Vec<serde_json::Value> = serde_json::from_slice(&body.stdout).unwrap();
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
         let stats = ok(w.run_binary(&bin, &["stats"]));
         let report = String::from_utf8_lossy(&stats.stderr);
         assert!(
-            report.contains(&format!("Total successful jumps: {}", 2 * (i + 1))),
+            report.contains(&format!("Total successful jumps: {}", 3 * (i + 1))),
             "{report}"
         );
         assert!(
@@ -1004,7 +1205,7 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
     let wrapper = home.join("bin/race");
     fs::write(&wrapper, "#!/bin/sh\nrc=0\n\"$REAL\" \"$@\" || rc=$?\nif [ \"$rc\" = 20 ]; then mv \"$DEST\" \"$DEST.moved\"; fi\nexit \"$rc\"\n").unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let result=Command::new("bash").args(["-c",r#"eval "$("$REAL" --shell-init)"; if hop A1; then exit 14; fi; test "$PWD" = "$START""#]).current_dir(&w.0)
+    let result=Command::new("bash").args(["-c",r#"eval "$("$REAL" --shell-init)"; if hop p A1; then exit 14; fi; test "$PWD" = "$START""#]).current_dir(&w.0)
         .env("HOME",&w.0).env("HOP_HOME",&home).env("HOP_SHELL_BINARY",&wrapper).env("REAL",&bin).env("DEST",&project).env("START",&w.0).output().unwrap();
     let history = fs::read_to_string(home.join("history.toml")).unwrap();
     assert!(

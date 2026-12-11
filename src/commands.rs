@@ -34,11 +34,6 @@ pub fn run(args: Cli) -> Result<u8, String> {
     if args.verbose {
         eprintln!("Hop home: {}", home.directory.display());
     }
-    if let Some(domain) = args.set_default_domain {
-        home.set_default_domain(domain).map_err(|e| e.to_string())?;
-        eprintln!("Default domain: {}", domain.name());
-        return Ok(0);
-    }
     usage::init("hop", home.directory.join("logs/events.jsonl"));
     if args.record_jump_failed {
         usage::event(
@@ -110,24 +105,21 @@ pub fn run(args: Cli) -> Result<u8, String> {
             eprintln!("{}", home.directory.join("config.toml").display());
         }
         Some(Action::Stats) => stats(&home)?,
-        None if args
-            .target
-            .as_deref()
-            .is_some_and(|t| t == "~" || Some(Path::new(t)) == home.user.as_deref()) =>
+        None if args.code.is_none()
+            && args
+                .target
+                .as_deref()
+                .is_some_and(|t| t == "~" || Some(Path::new(t)) == home.user.as_deref()) =>
         {
             return emit(&home.directory, &args);
         }
         Some(Action::Path { name }) => println!("{}", registry()?.lookup(name)?.display()),
-        Some(Action::Domains) => {
-            show_domains(&home, &registry()?, !args.no_color && ui::color_enabled())?
-        }
+        Some(Action::Domains) => show_domains(&registry()?, !args.no_color && ui::color_enabled())?,
         Some(Action::List {
-            domain,
-            json: true,
-            all_domains,
+            domain, json: true, ..
         }) => {
-            let domain = list_domain(&home, *domain, args.favourites || *all_domains)?;
             let registry = registry()?;
+            let domain = list_domain(&registry, domain.as_deref())?;
             let entries: Vec<_> = view_entries(&registry, domain, args.favourites).collect();
             let mut out = io::stdout().lock();
             serde_json::to_writer(&mut out, &entries).map_err(|e| e.to_string())?;
@@ -140,19 +132,8 @@ pub fn run(args: Cli) -> Result<u8, String> {
     Ok(0)
 }
 
-fn show_domains(home: &Home, registry: &Registry, color: bool) -> Result<(), String> {
-    let default = home.default_domain();
-    ui::render_domains(
-        &mut io::stderr().lock(),
-        registry,
-        default.as_ref().ok().copied(),
-        color,
-    )
-    .map_err(|e| e.to_string())?;
-    if let Err(message) = default {
-        eprintln!("{message}");
-    }
-    Ok(())
+fn show_domains(registry: &Registry, color: bool) -> Result<(), String> {
+    ui::render_domains(&mut io::stderr().lock(), registry, color).map_err(|e| e.to_string())
 }
 
 fn record(home: &Home, path: &Path) -> Result<(), String> {
@@ -207,12 +188,19 @@ fn stats(home: &Home) -> Result<(), String> {
     Ok(())
 }
 
-fn list_domain(home: &Home, domain: Option<Domain>, all: bool) -> Result<Option<Domain>, String> {
-    if all || domain.is_some() {
-        Ok(domain)
-    } else {
-        home.default_domain().map(Some)
-    }
+/// A list without a domain covers every domain.
+fn list_domain(registry: &Registry, token: Option<&str>) -> Result<Option<Domain>, String> {
+    token.map(|token| known_domain(registry, token)).transpose()
+}
+
+fn known_domain(registry: &Registry, token: &str) -> Result<Domain, String> {
+    registry.domain(token).ok_or_else(|| {
+        format!(
+            "Unknown domain {:?}. Use {} or a full domain name.",
+            token.trim(),
+            registry.alias_list()
+        )
+    })
 }
 
 fn view_entries(
@@ -225,29 +213,60 @@ fn view_entries(
         .filter(move |entry| !favourites || (entry.is_favourite && entry.domain.is_some()))
 }
 
+/// Rank classified destinations; unclassified legacy entries have no domain to show.
+fn ranked<'a>(
+    home: &Home,
+    registry: &'a Registry,
+    domain: Option<Domain>,
+    favourites: bool,
+) -> Result<Vec<(&'a Entry, u64)>, String> {
+    let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
+    let entries = view_entries(registry, domain, favourites).filter(|e| e.domain.is_some());
+    Ok(history::ranked(entries, &history))
+}
+
+/// Resolve a code inside a known domain: a group code, or a ranked position with -f.
+fn select_code<'a>(
+    home: &Home,
+    registry: &'a Registry,
+    domain: Domain,
+    code: &str,
+    args: &Cli,
+) -> Result<&'a Path, String> {
+    let code = code.trim();
+    if number_shaped(code) {
+        if !args.frequent {
+            return Err(format!(
+                "Expected a group code such as a1 after {}. Use -f for ranked positions.",
+                registry.alias(domain)
+            ));
+        }
+        let rows = ranked(home, registry, Some(domain), args.favourites)?;
+        return position(&rows, code).map_err(str::to_owned);
+    }
+    registry::select(&registry.sectors(domain), code, args.favourites).map_err(str::to_owned)
+}
+
+/// Resolve one word that is not a bare domain: `domain/code`, a -f position or a name.
 fn select_target<'a>(
     home: &Home,
     registry: &'a Registry,
     raw: &str,
-    favourites: bool,
+    args: &Cli,
 ) -> Result<&'a Path, String> {
     let target = raw.trim();
-    if let Some((domain, selector)) = registry::domain_selector(target) {
-        return registry::select(&registry.sectors(domain), selector, favourites)
-            .map_err(str::to_owned);
+    if let Some((domain, code)) = registry.domain_code(target).filter(|(_, code)| {
+        registry::selector_shaped(code) || (args.frequent && number_shaped(code))
+    }) {
+        return select_code(home, registry, domain, code, args);
     }
-
-    // Reserve compact selectors and try spaced names before interpreting them as selectors.
-    let name_candidate = |input: &str| {
-        !number_shaped(input)
-            && (input.contains(char::is_whitespace) || !registry::selector_shaped(input))
-    };
-    for candidate in [raw, target]
-        .into_iter()
-        .filter(|input| name_candidate(input))
-    {
+    if args.frequent && number_shaped(target) {
+        let rows = ranked(home, registry, None, args.favourites)?;
+        return position(&rows, target).map_err(str::to_owned);
+    }
+    for candidate in [raw, target] {
         if let Some(entry) = registry.find(candidate)? {
-            return if favourites && !(entry.is_favourite && entry.domain.is_some()) {
+            return if args.favourites && !(entry.is_favourite && entry.domain.is_some()) {
                 Err("Destination is not a favourite".into())
             } else {
                 Ok(&entry.path)
@@ -257,21 +276,20 @@ fn select_target<'a>(
             break;
         }
     }
-    if number_shaped(target) {
-        let domain = list_domain(home, None, favourites)?;
-        let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
-        let rows = history::ranked(view_entries(registry, domain, favourites), &history);
-        return position(&rows, target).map_err(str::to_owned);
+    if let Some(hint) = registry.missing_domain_hint(target) {
+        return Err(hint);
     }
-    if registry::selector_shaped(target) {
-        let sectors = registry.sectors(home.default_domain()?);
-        return registry::select(&sectors, target, favourites).map_err(str::to_owned);
+    if number_shaped(target) {
+        return Err(format!(
+            "Unknown destination: {target}. Open a domain with {}, or use -f for ranked positions.",
+            registry.alias_list()
+        ));
     }
     Err(format!("Unknown destination: {raw}"))
 }
 
 fn select_domain(registry: &Registry, input: &str) -> Result<Domain, &'static str> {
-    let domain = Domain::from_number(input).ok_or("Expected a domain number from 1 to 4")?;
+    let domain = registry.domain(input).ok_or("Unknown domain")?;
     registry
         .in_domain(Some(domain))
         .any(|entry| entry.available)
@@ -279,8 +297,8 @@ fn select_domain(registry: &Registry, input: &str) -> Result<Domain, &'static st
         .ok_or("No available destinations in this domain")
 }
 
-fn domain_prompt(home: &Home, registry: &Registry, color: bool) -> Result<Option<Domain>, String> {
-    show_domains(home, registry, color)?;
+fn domain_prompt(registry: &Registry, color: bool) -> Result<Option<Domain>, String> {
+    show_domains(registry, color)?;
     if !registry
         .entries
         .iter()
@@ -288,34 +306,35 @@ fn domain_prompt(home: &Home, registry: &Registry, color: bool) -> Result<Option
     {
         return Err("No available destinations in any domain".into());
     }
-    ui::prompt("choose domain", "<number>", color, |input| {
+    let choices = format!("<{}>", registry.alias_list().replace(", ", "|"));
+    ui::prompt("choose domain", &choices, color, |input| {
         select_domain(registry, input)
     })
 }
 
 fn navigate(home: &Home, registry: &Registry, args: &Cli) -> Result<u8, String> {
-    let requested_domain = match args.target.as_deref() {
-        Some(target) if !args.frequent && number_shaped(target.trim()) => {
-            Some(select_domain(registry, target.trim())?)
+    let requested_domain = match (args.target.as_deref(), args.code.as_deref()) {
+        (Some(target), Some(code)) => {
+            let domain = known_domain(registry, target)?;
+            return emit(select_code(home, registry, domain, code, args)?, args);
         }
-        Some(target) => {
-            return emit(
-                select_target(home, registry, target, args.favourites)?,
-                args,
-            );
-        }
-        None => None,
+        (Some(target), None) => match registry.domain(target) {
+            Some(_) => Some(select_domain(registry, target)?),
+            None => return emit(select_target(home, registry, target, args)?, args),
+        },
+        (None, _) => None,
     };
     let color = !args.no_color && ui::color_enabled();
     let list = args.command.is_some();
     let start = (!list && !args.copy_path && io::stdin().is_terminal()).then(Instant::now);
-    let domain = match args.command {
-        Some(Action::List { domain, .. }) => list_domain(home, domain, args.favourites)?,
+    let domain = match &args.command {
+        Some(Action::List { domain, .. }) => list_domain(registry, domain.as_deref())?,
         None if requested_domain.is_some() || args.favourites => requested_domain,
-        None => domain_prompt(home, registry, color)?,
+        None => domain_prompt(registry, color)?,
         _ => unreachable!("only list and jump commands browse"),
     };
-    let selected = if domain.is_none() && !args.favourites {
+    // Without a list, a missing domain means the domain picker was canceled.
+    let selected = if !list && domain.is_none() && !args.favourites {
         None
     } else {
         browse(home, registry, args, domain, list, color)?
@@ -349,8 +368,7 @@ fn browse<'a>(
     let user = home.user.as_deref();
     let action = if args.copy_path { "copy" } else { "jump to" };
     if args.frequent {
-        let history = history::load(&home.directory, &registry.names).map_err(|e| e.to_string())?;
-        let rows = history::ranked(view_entries(registry, domain, args.favourites), &history);
+        let rows = ranked(home, registry, domain, args.favourites)?;
         let title = if args.favourites {
             "Frequent favourites"
         } else {
@@ -382,9 +400,18 @@ fn browse<'a>(
         if rows.is_empty() {
             return Err(NO_FAVOURITES.into());
         }
-        return ui::prompt(action, "<domain><sector><position>", color, |input| {
-            let (selected_domain, selector) =
-                registry::domain_selector(input).ok_or("Expected a favourite code such as 2A1")?;
+        let choices = if domain.is_some() {
+            "<sector><position>"
+        } else {
+            "<domain>/<sector><position>"
+        };
+        return ui::prompt(action, choices, color, |input| {
+            // Inside one domain's favourites the domain may be omitted.
+            let (selected_domain, selector) = match (registry.domain_code(input), domain) {
+                (Some(code), _) => code,
+                (None, Some(domain)) => (domain, input),
+                (None, None) => return Err("Expected a favourite code with its domain"),
+            };
             if domain.is_some_and(|domain| domain != selected_domain) {
                 return Err("Choose a favourite from this domain");
             }
@@ -392,7 +419,22 @@ fn browse<'a>(
         });
     }
 
-    let domain = domain.expect("grouped view has a domain");
+    let Some(domain) = domain else {
+        // `hop list` without a domain shows every domain that has a destination.
+        let mut out = io::stderr().lock();
+        let mut shown = false;
+        for domain in Domain::ALL {
+            let sectors = registry.sectors(domain);
+            if !sectors.is_empty() {
+                ui::render(&mut out, &sectors, domain, user, color).map_err(|e| e.to_string())?;
+                shown = true;
+            }
+        }
+        if !shown {
+            writeln!(out, "No available destinations in any domain").map_err(|e| e.to_string())?;
+        }
+        return Ok(None);
+    };
     let sectors = registry.sectors(domain);
     ui::render(&mut io::stderr().lock(), &sectors, domain, user, color)
         .map_err(|e| e.to_string())?;

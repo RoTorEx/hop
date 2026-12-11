@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
+use crate::config::{Config, DomainAliases};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -26,18 +26,12 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
-#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Domain {
-    #[default]
-    #[value(alias = "1")]
-    Personal = 1,
-    #[value(alias = "2")]
-    Work = 2,
-    #[value(alias = "3")]
-    PersonalArchive = 3,
-    #[value(alias = "4")]
-    WorkArchive = 4,
+    Personal,
+    Work,
+    PersonalArchive,
+    WorkArchive,
 }
 
 impl Domain {
@@ -48,10 +42,6 @@ impl Domain {
         Self::WorkArchive,
     ];
 
-    pub fn number(self) -> u8 {
-        self as u8
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Personal => "personal",
@@ -61,11 +51,8 @@ impl Domain {
         }
     }
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|domain| domain.name() == name)
-    }
-
-    pub(crate) fn from_number(input: &str) -> Option<Self> {
+    /// The retired numeric code, used only to explain the replacement.
+    fn from_retired_number(input: &str) -> Option<Self> {
         match input {
             "1" => Some(Self::Personal),
             "2" => Some(Self::Work),
@@ -107,6 +94,7 @@ pub struct Registry {
     pub entries: Vec<Entry>,
     /// Names used for jump history, including roots selected from the grouped view.
     pub names: DestinationNames,
+    pub aliases: DomainAliases,
 }
 
 pub struct Sector<'a> {
@@ -154,7 +142,70 @@ impl Registry {
                 .entry(section.root.clone())
                 .or_insert_with(|| section.root.display().to_string());
         }
-        Self { entries, names }
+        Self {
+            entries,
+            names,
+            aliases: config.domains.clone(),
+        }
+    }
+
+    pub fn alias(&self, domain: Domain) -> &str {
+        self.aliases.get(domain)
+    }
+
+    /// Resolve a full domain name or its configured alias, ignoring case.
+    pub fn domain(&self, token: &str) -> Option<Domain> {
+        let token = token.trim();
+        Domain::ALL.into_iter().find(|&domain| {
+            token.eq_ignore_ascii_case(domain.name())
+                || token.eq_ignore_ascii_case(self.alias(domain))
+        })
+    }
+
+    /// Split `<domain>/<code>` or `<domain> <code>` when the prefix names a domain.
+    pub fn domain_code<'a>(&self, input: &'a str) -> Option<(Domain, &'a str)> {
+        let input = input.trim();
+        let (token, code) = input
+            .split_once('/')
+            .or_else(|| input.split_once(char::is_whitespace))?;
+        let code = code.trim();
+        let domain = self.domain(token)?;
+        (!code.is_empty()).then_some((domain, code))
+    }
+
+    /// Show the domain list as `p, w, pa, wa` for help messages.
+    pub fn alias_list(&self) -> String {
+        Domain::ALL.map(|domain| self.alias(domain)).join(", ")
+    }
+
+    /// Explain how to rewrite a code that lacks a domain, such as `a2` or the retired `2a2`.
+    pub fn missing_domain_hint(&self, input: &str) -> Option<String> {
+        let input = input.trim();
+        let retired = input
+            .split_at_checked(1)
+            .filter(|(_, code)| selector_shaped(code))
+            .and_then(|(number, code)| Some((Domain::from_retired_number(number)?, code)));
+        let (domain, code) = match retired {
+            Some((domain, code)) => (Some(domain), code),
+            None if selector_shaped(input) => (None, input),
+            None => return None,
+        };
+        let code = code.to_ascii_lowercase();
+        Some(match domain {
+            Some(domain) => {
+                let alias = self.alias(domain);
+                format!(
+                    "Domain numbers were replaced by letters. Use `hop {alias} {code}` or `hop {alias}/{code}`."
+                )
+            }
+            None => {
+                let alias = self.alias(Domain::Work);
+                format!(
+                    "Add a domain before {code}, as in `hop {alias} {code}` or `hop {alias}/{code}`. Domains: {}.",
+                    self.alias_list()
+                )
+            }
+        })
     }
 
     pub fn in_domain(&self, domain: Option<Domain>) -> impl Iterator<Item = &Entry> {
@@ -241,7 +292,7 @@ impl Registry {
             .filter(|value| domain.is_none_or(|domain| domain == *value))
         {
             for (group, sector) in self.sectors(domain).into_iter().enumerate() {
-                let prefix = format!("{}{}", domain.number(), label_for_index(group));
+                let prefix = format!("{}/{}", self.alias(domain), label_for_index(group));
                 if let Some(root) = sector.root_entry.filter(|entry| entry.is_favourite) {
                     rows.push((format!("{prefix}0"), root));
                 }
@@ -262,13 +313,6 @@ pub fn selector_shaped(target: &str) -> bool {
     !label.is_empty()
         && prefix.len() < target.len()
         && label.bytes().all(|c| c.is_ascii_alphabetic())
-}
-
-pub(crate) fn domain_selector(input: &str) -> Option<(Domain, &str)> {
-    let (number, selector) = input.split_at_checked(1)?;
-    let domain = Domain::from_number(number)?;
-    (selector_shaped(selector) && !selector.contains(char::is_whitespace))
-        .then_some((domain, selector))
 }
 
 pub fn select<'a>(
@@ -465,6 +509,88 @@ mod tests {
             ["repo2", "repo02", "repo10", "repo999999999999999999999999"]
         );
     }
+    fn registry_with(domains: &str) -> Registry {
+        Registry::new(&Config::parse(&format!("version=6\n{domains}")).unwrap())
+    }
+
+    #[test]
+    fn domain_tokens_accept_full_names_and_configured_aliases_in_any_case() {
+        let registry = registry_with("");
+        for (token, domain) in [
+            ("p", Domain::Personal),
+            ("W", Domain::Work),
+            (" pa ", Domain::PersonalArchive),
+            ("wa", Domain::WorkArchive),
+            ("Personal", Domain::Personal),
+            ("work-archive", Domain::WorkArchive),
+        ] {
+            assert_eq!(registry.domain(token), Some(domain), "{token}");
+        }
+        for token in ["", "1", "2", "x", "a", "archive", "p/"] {
+            assert_eq!(registry.domain(token), None, "{token}");
+        }
+        let custom = registry_with("[domains]\nwork='job'\n");
+        assert_eq!(custom.domain("job"), Some(Domain::Work));
+        assert_eq!(custom.domain("work"), Some(Domain::Work));
+        assert_eq!(custom.domain("w"), None);
+    }
+
+    #[test]
+    fn domain_codes_split_on_a_slash_or_whitespace() {
+        let registry = registry_with("");
+        for (input, domain, code) in [
+            ("w/a2", Domain::Work, "a2"),
+            ("w a2", Domain::Work, "a2"),
+            ("W/A2", Domain::Work, "A2"),
+            (" p / b 1 ", Domain::Personal, "b 1"),
+            ("p\ta0", Domain::Personal, "a0"),
+            ("work/a2", Domain::Work, "a2"),
+            ("personal-archive/aa0", Domain::PersonalArchive, "aa0"),
+            ("wa 1", Domain::WorkArchive, "1"),
+        ] {
+            assert_eq!(registry.domain_code(input), Some((domain, code)), "{input}");
+        }
+        for input in [
+            "w",
+            "w/",
+            "w/ ",
+            "company/api",
+            "x/a2",
+            "a2",
+            "2a2",
+            "2/a2",
+            "wa2",
+        ] {
+            assert_eq!(registry.domain_code(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn codes_without_a_domain_explain_the_new_form() {
+        let registry = registry_with("[domains]\nwork='job'\n");
+        let retired = registry.missing_domain_hint("2A1").unwrap();
+        assert!(
+            retired.contains("`hop job a1`") && retired.contains("`hop job/a1`"),
+            "{retired}"
+        );
+        assert!(
+            registry
+                .missing_domain_hint("4aa0")
+                .unwrap()
+                .contains("`hop wa aa0`")
+        );
+        for bare in ["a2", "ab2", " A 1 "] {
+            let hint = registry.missing_domain_hint(bare).unwrap();
+            assert!(
+                hint.contains("Add a domain") && hint.contains("p, job, pa, wa"),
+                "{hint}"
+            );
+        }
+        for other in ["api", "12", "5a2x", "w/a2", ""] {
+            assert_eq!(registry.missing_domain_hint(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn names_stay_unique_when_one_full_path_is_another_paths_suffix() {
         let names = destination_names(&[

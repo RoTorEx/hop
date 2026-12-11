@@ -1,4 +1,3 @@
-use crate::registry::Domain;
 use crate::ui;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -8,12 +7,16 @@ use std::path::PathBuf;
     styles = ui::HELP_STYLES,
     disable_help_flag = true,
     arg(clap::Arg::new("help").long("help").global(true).action(clap::ArgAction::Help).help("Print help")),
-    after_help = "Use 1 to open Personal groups, 2A1 for Work's first item in group A, 2A0 for its root, or A1 in the default domain. Use -f 1 for the first ranked destination in the default domain and ~ for the Hop home.")]
+    after_help = "Name a domain by its alias or full name: p (personal), w (work), pa (personal-archive) or wa (work-archive). Use `hop w` to open Work, `hop w a1` or `hop w/a1` for Work's first item in group A, and `hop w a0` for its root. Aliases are set in the [domains] table of config.toml. Use -f 1 for the first ranked destination across domains, -f w 1 within Work, and ~ for the Hop home.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Action>,
-    /// Project name, domain number, group code, ranked position with -f, or ~
+    /// Project name, domain, domain/code, ranked position with -f, or ~
+    #[arg(value_name = "TARGET")]
     pub target: Option<String>,
+    /// Group code such as a1 after a domain, or a ranked position with -f
+    #[arg(value_name = "CODE", requires = "target")]
+    pub code: Option<String>,
     /// Show favourites using their domain codes
     #[arg(short = 's', long, global = true)]
     pub favourites: bool,
@@ -26,14 +29,6 @@ pub struct Cli {
     /// Show diagnostics on stderr
     #[arg(short = 'v', long, global = true)]
     pub verbose: bool,
-    /// Store the default domain in the current Hop home
-    #[arg(
-        long,
-        alias = "set-default-scope",
-        group = "operation",
-        conflicts_with = "target"
-    )]
-    pub set_default_domain: Option<Domain>,
     /// Generate integration for the calling shell
     #[arg(long, group = "operation", conflicts_with = "target")]
     pub shell_init: bool,
@@ -56,8 +51,8 @@ pub struct Cli {
 pub enum Action {
     /// Preview the available destinations
     List {
-        /// Domain name or number
-        domain: Option<Domain>,
+        /// Domain alias or full name; omit for all domains
+        domain: Option<String>,
         /// Emit JSON registry entries, including unavailable destinations
         #[arg(long)]
         json: bool,
@@ -87,7 +82,7 @@ pub enum Action {
         #[arg(long)]
         root: Option<PathBuf>,
     },
-    /// Show domain numbers and registered and available item counts
+    /// Show domain aliases and registered and available item counts
     #[command(alias = "scopes")]
     Domains,
     /// Show lifetime jumps and retained interactive search times
@@ -120,10 +115,7 @@ impl Cli {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let operation = self.shell_init
-            || self.record_jump_failed
-            || self.record_jump.is_some()
-            || self.set_default_domain.is_some();
+        let operation = self.shell_init || self.record_jump_failed || self.record_jump.is_some();
         if self.command.is_some() && (operation || self.target.is_some() || self.copy_path) {
             return Err("A subcommand cannot be combined with a jump or another operation".into());
         }
@@ -176,32 +168,58 @@ mod tests {
     }
 
     #[test]
-    fn paths_take_literal_names_and_lists_accept_domain_names_or_numbers() {
-        for name in ["A1", "list", "12"] {
+    fn paths_take_literal_names_and_lists_pass_the_domain_token_through() {
+        for name in ["A1", "list", "12", "w/a1"] {
             assert!(
                 matches!(Cli::try_parse_from(["hop", "path", name]).unwrap().command, Some(Action::Path { name: n }) if n == name)
             );
         }
-        for domain in ["work", "2"] {
+        // Aliases come from config.toml, so the CLI keeps the raw token.
+        for domain in ["work", "w", "job"] {
             assert!(matches!(
                 Cli::try_parse_from(["hop", "list", domain])
                     .unwrap()
                     .command,
                 Some(Action::List {
-                    domain: Some(Domain::Work),
+                    domain: Some(d),
                     ..
-                })
+                }) if d == domain
             ));
         }
     }
 
     #[test]
-    fn retired_scope_options_are_rejected() {
+    fn a_jump_takes_a_domain_and_a_code_as_two_words() {
+        let cli = Cli::try_parse_from(["hop", "w", "a2"]).unwrap();
+        assert_eq!(cli.target.as_deref(), Some("w"));
+        assert_eq!(cli.code.as_deref(), Some("a2"));
+        let cli = Cli::try_parse_from(["hop", "-fs", "w", "1"]).unwrap();
+        assert!(cli.frequent && cli.favourites);
+        assert_eq!(
+            (cli.target.as_deref(), cli.code.as_deref()),
+            (Some("w"), Some("1"))
+        );
+        let cli = Cli::try_parse_from(["hop", "w/a2"]).unwrap();
+        assert_eq!((cli.target.as_deref(), cli.code), (Some("w/a2"), None));
+        assert_eq!(
+            Cli::try_parse_from(["hop", "w", "a", "2"])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::UnknownArgument
+        );
+        let subcommand = Cli::try_parse_from(["hop", "list", "w", "a2"]);
+        assert!(subcommand.is_err());
+    }
+
+    #[test]
+    fn retired_scope_and_default_domain_options_are_rejected() {
         let retired: &[&[&str]] = &[
             &["hop", "--scope", "work"],
             &["hop", "-p"],
             &["hop", "-w"],
             &["hop", "-a"],
+            &["hop", "--set-default-domain", "work"],
+            &["hop", "--set-default-scope", "work"],
         ];
         for &args in retired {
             assert!(Cli::try_parse_from(args).is_err(), "{args:?}");

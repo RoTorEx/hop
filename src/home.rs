@@ -3,8 +3,6 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::registry::Domain;
-
 pub struct Home {
     pub user: Option<PathBuf>,
     pub directory: PathBuf,
@@ -61,31 +59,6 @@ impl Home {
             .join(".hop-install")
             .is_file()
             .then(|| directory.to_owned())
-    }
-
-    pub fn default_domain(&self) -> Result<Domain, String> {
-        let path = self.directory.join("default-scope");
-        match fs::read_to_string(&path) {
-            Ok(s) if s.trim() == "archive" => Err(
-                "Saved archive has no owner. Use --set-default-domain personal-archive or work-archive.".into(),
-            ),
-            Ok(s) => Domain::from_name(s.trim()).ok_or_else(|| {
-                format!(
-                    "Invalid domain in {}. Use --set-default-domain.",
-                    path.display()
-                )
-            }),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Domain::default()),
-            Err(e) => Err(format!("{}: {e}", path.display())),
-        }
-    }
-
-    pub fn set_default_domain(&self, domain: Domain) -> io::Result<()> {
-        fs::create_dir_all(&self.directory)?;
-        write_state(
-            &self.directory.join("default-scope"),
-            format!("{}\n", domain.name()).as_bytes(),
-        )
     }
 }
 

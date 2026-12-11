@@ -232,7 +232,7 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
             set -eu
             eval "$("$HOP_TEST_BINARY" --shell-init)"
             start="$PWD"
-            if hop 2; then exit 12; fi
+            if hop w; then exit 12; fi
             test "$PWD" = "$start"
             hop
             test "$PWD" = "$HOP_TEST_ROOT"
@@ -251,14 +251,16 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
     terminal.send(b"\x1b");
     terminal.expect("Domains");
     terminal.expect("choose domain");
-    terminal.expect("<number>");
-    terminal.send(b"9\r");
-    terminal.expect("choose domain");
-    terminal.expect("<number>");
-    terminal.send(b"1\r");
-    terminal.expect("choose domain");
-    terminal.expect("<number>");
+    terminal.expect("<p|w|pa|wa>");
     terminal.send(b"2\r");
+    terminal.expect("\x1b[31mUnknown domain");
+    terminal.expect("choose domain");
+    terminal.expect("<p|w|pa|wa>");
+    terminal.send(b"p\r");
+    terminal.expect("\x1b[31mNo available destinations in this domain");
+    terminal.expect("choose domain");
+    terminal.expect("<p|w|pa|wa>");
+    terminal.send(b"w\r");
     terminal.expect("Projects (work)");
     terminal.expect(prompt);
     terminal.send(b"a99\r");
@@ -274,14 +276,14 @@ fn terminal_domain_and_root_selection_retry_and_cancel_with_one_completed_jump()
     terminal.send(b"a 0\r");
     terminal.expect("Domains");
     terminal.expect("choose domain");
-    terminal.expect("<number>");
-    terminal.send(b"2\r");
+    terminal.expect("<p|w|pa|wa>");
+    terminal.send(b"work\r");
     terminal.expect("Frequent projects (work)");
     terminal.expect("\x1b[94m>\x1b[0m \x1b[1mcopy\x1b[0m \x1b[2m<position>\x1b[0m: ");
     terminal.send(b"\x1b");
     terminal.expect("Domains");
     terminal.expect("choose domain");
-    terminal.expect("<number>");
+    terminal.expect("<p|w|pa|wa>");
     terminal.send(b"\x1b");
 
     let (status, output) = terminal.finish();
@@ -300,7 +302,7 @@ fn uninitialized_shell_gets_a_runnable_activation_for_the_running_binary() {
     fs::create_dir_all(binary.parent().unwrap()).unwrap();
     install_test_binary(&binary);
     let mut command = terminal_command(&w, &binary);
-    command.arg("2a0");
+    command.args(["w", "a0"]);
     let (status, output) = Terminal::start(command).finish();
     assert_eq!(status.code(), Some(1), "{output:?}");
     assert!(
@@ -315,7 +317,7 @@ fn uninitialized_shell_gets_a_runnable_activation_for_the_running_binary() {
         .command(Path::new("bash"))
         .args([
             "-c",
-            r#"set -eu; eval "$HOP_TEST_ACTIVATION"; hop 2a0; printf '%s\n' "$PWD""#,
+            r#"set -eu; eval "$HOP_TEST_ACTIVATION"; hop w/a0; printf '%s\n' "$PWD""#,
         ])
         .env("HOP_TEST_ACTIVATION", activation)
         .output()

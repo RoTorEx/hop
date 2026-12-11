@@ -47,9 +47,9 @@ items = ["$name", "offline"]
     if ($LASTEXITCODE -ne 0 -or [IO.Path]::GetFullPath($result) -ne $project -or (Get-Location).Path -ne $start) { throw 'Literal Unicode path lookup failed' }
     $rows = hop list --all-scopes --json | ConvertFrom-Json
     if (@($rows).Count -ne 2 -or ($rows | Where-Object name -eq 'offline').available) { throw 'Invalid registry JSON' }
-    hop 2a0
+    hop w a0
     if ($LASTEXITCODE -ne 0 -or (Get-Location).Path -ne $work) { throw 'Section root jump failed' }
-    hop 2A1
+    hop w/A1
     if ($LASTEXITCODE -ne 0 -or (Get-Location).Path -ne $project) { throw 'Shell jump failed' }
     hop $name
     $historyFile = Join-Path $kit 'history.toml'
@@ -64,7 +64,7 @@ items = ["$name", "offline"]
     $output = hop list work --frequent --no-color
     if ($null -ne $output -or (Get-Location).Path -ne $project) { throw 'Human list changed stdout or location' }
     $ErrorActionPreference = 'Continue'
-    hop Z999
+    hop w Z999
     $badStatus = $LASTEXITCODE
     $scan = (& $exe scan --root $work 2>&1 | Out-String)
     $scanStatus = $LASTEXITCODE

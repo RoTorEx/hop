@@ -5,7 +5,7 @@
 | Flow | Modules | Inputs and results |
 | --- | --- | --- |
 | Resolve the installation | `home.rs` | `HOP_HOME`, otherwise the running binary in a conventional or marked install, otherwise `~/.hop`. The user profile is `USERPROFILE` on Windows and `HOME` on Unix. |
-| Read and validate registrations | `config.rs`, `registry.rs` | Serde parses version 6 path strings and destination records. Ownership checks include the lexical path and resolved filesystem aliases. One registry provides global names, availability, four domains, favourite codes and machine output. |
+| Read and validate registrations | `config.rs`, `registry.rs` | Serde parses version 6 path strings and destination records. Ownership checks include the lexical path and resolved filesystem aliases. One registry provides global names, availability, four domains with their aliases, favourite codes and machine output. |
 | Select and record | `cli.rs`, `commands.rs`, `ui.rs`, `shell.rs`, `history.rs` | The typed command selects the view. Crossterm guards raw terminal mode. The shell performs the directory change, then calls the recorder. A separate lock file protects history across atomic replacements. |
 | Scan, observe and update | `scan.rs`, `usage.rs`, `usage/storage.rs`, `update.rs` | Scans traverse explicit or configured roots. Windows uses PowerShell DriveInfo for ready fixed disks. Local events rotate under a lock. Unix updates stage and validate the matching release archive. |
 
@@ -19,8 +19,7 @@ Both generated shells invoke the absolute executable with a private bridge flag.
 
 | Path | Owner and meaning |
 | --- | --- |
-| `config.toml` | User-edited version 6 registry and scan settings. `hop init` creates the example atomically at an unused path. |
-| `default-scope` | Local default domain choice |
+| `config.toml` | User-edited version 6 registry, domain aliases and scan settings. `hop init` creates the example atomically at an unused path. |
 | `history.toml`, `history.lock` | Version 2 name-keyed counts and their exclusive writer lock |
 | `logs/events.jsonl` | Bounded local outcomes and interactive search durations |
 | `bin/hop` or `bin/hop.exe`, `.hop-install` | Executable and installation marker |

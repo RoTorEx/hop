@@ -1,6 +1,6 @@
 # Hop
 
-Hop opens a registered project in your current bash, zsh or PowerShell session. Pick a domain and group interactively, or jump by a code such as `2A1`. Names work across domains. The frequent view ranks destinations by completed jumps.
+Hop opens a registered project in your current bash, zsh or PowerShell session. Pick a domain and group interactively, or jump by a domain and code such as `hop w a1` or `hop w/a1`. Names work across domains. The frequent view ranks destinations by completed jumps.
 
 ## Install
 
@@ -24,7 +24,7 @@ For a custom self-contained install, pass `--dir` or set `HOP_INSTALL_DIR`. The 
 ./scripts/install.sh --source "$PWD" --dir "$HOME/.toolbelt/hop"
 ```
 
-The runtime chooses `HOP_HOME` first, then the running executable's own home if it is in `~/.hop/bin` or a marked installation's `bin`, then `~/.hop`. Use an absolute `HOP_HOME` when sharing an override across working directories. Each home owns its configuration, default domain, history, bridge and logs.
+The runtime chooses `HOP_HOME` first, then the running executable's own home if it is in `~/.hop/bin` or a marked installation's `bin`, then `~/.hop`. Use an absolute `HOP_HOME` when sharing an override across working directories. Each home owns its configuration, history, bridge and logs.
 
 ## Registry
 
@@ -34,6 +34,12 @@ Run `hop init` after extracting a standalone binary to create an example `config
 version = 6
 # scan_root = "/home/alex/workspace"
 # excluded = ["/home/alex/workspace/backups"]
+
+[domains]
+personal = "p"
+work = "w"
+personal-archive = "pa"
+work-archive = "wa"
 
 [[sections]]
 scope = "personal"
@@ -50,6 +56,8 @@ items = [
 ]
 ```
 
+The optional `[domains]` table sets a short alias for each domain. Omitted keys keep the defaults shown above. An alias uses letters only and must differ from the other aliases and full domain names, ignoring case.
+
 Use `scope = "personal"` or `scope = "work"` for a section. Omitting it selects Personal. Each repo record can set `is_archived` and `is_starred`. Both flags default to `false` for string items and for omitted fields. A section with `jump_root = true` can set those flags for its registered root. Register each path once. Registered parent and child destinations can share a section. Unmounted repositories retain their registration. `hop config` validates the file and displays its location. `hop scan --root <dir>` reports discoveries and unavailable entries for manual review.
 
 ### Migrate a version 5 installation
@@ -63,33 +71,34 @@ HOP_HOME="$HOME/.toolbelt/hop" "$HOME/construction_side/hop/target/release/hop" 
 
 Review the scan settings, section roots, scopes, items and root shortcuts. When ready, install the reviewed file as the chosen home's `config.toml` using your normal backup procedure. Keep write redirection away from the source settings file. The helper also accepts a single version 5 config. Earlier standalone configurations require manual conversion. Version 2 history and the saved default carry over separately.
 
-For a legacy `scope = "archive"` section, choose `personal` or `work` and mark its archived records with `is_archived = true`. Until you classify it, its paths are available by name and in the full JSON registry. If the saved default was the old Archive, choose a new default with `hop --set-default-domain personal-archive` or `hop --set-default-domain work-archive`.
+For a legacy `scope = "archive"` section, choose `personal` or `work` and mark its archived records with `is_archived = true`. Until you classify it, its paths are available by name and in the full JSON registry.
 
 ## Navigate
 
-The domain numbers are fixed. `1` is Personal, `2` is Work, `3` is Personal Archive, and `4` is Work Archive.
+A domain is named by its alias or full name: `p` or `personal`, `w` or `work`, `pa` or `personal-archive`, and `wa` or `work-archive`. Case is ignored. Separate the domain from the group code with a space or a slash. A code always needs its domain.
 
 | Command | Result |
 | --- | --- |
-| `hop` | Choose a domain, then enter a group and position such as `A1` |
-| `hop 1` | Open the Personal groups and choose a destination |
-| `hop 2A1` / `hop 2A0` | Enter the first item or the root of group A in Work |
-| `hop A1` / `hop A0` | Enter the item or group root in the default domain |
+| `hop` | Choose a domain, then enter a group and position such as `a1` |
+| `hop w` / `hop work` | Open the Work groups and choose a destination |
+| `hop w a1` / `hop w/a1` / `hop work a1` | Enter the first item of group A in Work |
+| `hop w a0` / `hop w/a0` | Enter the root of group A in Work |
 | `hop repo-name` / `hop company/api` | Jump by name across domains or distinguish a repeated name |
 | `hop ~` | Enter the active Hop home |
-| `hop domains` / `hop --set-default-domain work` | Inspect domain counts or choose the default |
-| `hop list work` | Preview Work |
-| `hop -s` / `hop --favourites` | Select from favourites using their domain codes |
-| `hop -s 2` | Select from Work favourites |
+| `hop domains` | Show domain aliases and counts |
+| `hop list` / `hop list w` | Preview every domain or only Work |
+| `hop -s` / `hop --favourites` | Select from favourites using their domain codes, such as `w/a2` |
+| `hop -s w` | Select from Work favourites |
 | `hop -f` / `hop --frequent` | Choose a domain and rank its destinations by jumps |
-| `hop -f 1` | Jump to the highest-ranked destination in the default domain |
+| `hop -f 1` | Jump to the highest-ranked destination across all domains |
+| `hop -f w 1` / `hop -f w/1` | Jump to the highest-ranked destination in Work |
 | `hop -fs` | Rank favourites from all four domains by jumps |
-| `hop -c 2A1` / `hop --copy-path 2A1` | Copy the first Work path in group A |
+| `hop -c w a1` / `hop --copy-path w/a1` | Copy the first Work path in group A |
 | `hop stats` | Show lifetime counts and interactive search durations |
 
 Use `-V` or `--version` to show the installed version and `--help` for command help. Add `-v` (`--verbose`) for diagnostics on stderr. Compatible short flags can be combined, as in `hop -fsv 1`.
 
-The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
+The grouped view shows the section letter once in its heading and a number by each project. Enter the letter and number together or separated by a space. A domain alias or full name followed by a slash and a group code, such as `work/a1`, is a code. Other words containing a slash, such as `work/api`, are names. A domain word on its own opens that domain, so use `hop path` for a project named like a domain. A code without a domain, such as `a1`, is looked up as a name and otherwise explains the new form. Esc, empty Enter, Ctrl+C and Ctrl+D cancel. Backspace edits a selector and Ctrl+U clears it. A completed directory change increments the destination's name-keyed count. The home shortcut and clipboard actions leave the count intact.
 
 ## Scripts and agents
 
@@ -101,7 +110,7 @@ hop list work --json
 hop list --favourites --json
 ```
 
-`path` takes a literal destination name, including command names and selectors such as `2A1`. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Archived destinations have `scope = "archive"` in JSON. `--all-scopes` is an alias for `--all-domains`. Human lists use stderr.
+`path` takes a literal destination name, including command names, domain aliases and codes such as `w/a1`. Success writes the path to stdout. An unknown, ambiguous or unavailable name produces a nonzero exit status and an empty stdout. Calling the same command through the shell function also returns the path. A list without a domain covers the full registry. JSON lists include `name`, `path`, `scope`, `available` and `jump_root`. Archived destinations have `scope = "archive"` in JSON. `--all-scopes` is an alias for `--all-domains`. Human lists use stderr.
 
 For a file-only consumer, read `config.toml` directly. See the [benchmark report](docs/reports/lookup-benchmark.md).
 

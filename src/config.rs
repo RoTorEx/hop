@@ -4,12 +4,19 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
-use crate::registry::Scope;
+use crate::registry::{Domain, Scope};
 
 pub const VERSION: u32 = 6;
 const SPLIT_ROUTING_HELP: &str =
     "Found split routing files. Run `hop migrate` to preview a version 6 config.";
-const EXAMPLE_SECTION: &str = r#"# Uncomment and edit this section to register your projects.
+const EXAMPLE_SECTION: &str = r#"# Short names for the domains. Use `hop w a2`, `hop w/a2` or `hop work a2`.
+[domains]
+personal = "p"
+work = "w"
+personal-archive = "pa"
+work-archive = "wa"
+
+# Uncomment and edit this section to register your projects.
 # Use an absolute root and project paths relative to it.
 # [[sections]]
 # root = "/absolute/path/to/projects"
@@ -27,8 +34,78 @@ pub struct Config {
     pub scan_all_drives: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "DomainAliases::is_default")]
+    pub domains: DomainAliases,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sections: Vec<Section>,
+}
+
+/// Short command-line names for the four fixed domains.
+/// Omitted keys keep their default alias.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct DomainAliases {
+    pub personal: String,
+    pub work: String,
+    pub personal_archive: String,
+    pub work_archive: String,
+}
+
+impl Default for DomainAliases {
+    fn default() -> Self {
+        Self {
+            personal: "p".into(),
+            work: "w".into(),
+            personal_archive: "pa".into(),
+            work_archive: "wa".into(),
+        }
+    }
+}
+
+impl DomainAliases {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn get(&self, domain: Domain) -> &str {
+        match domain {
+            Domain::Personal => &self.personal,
+            Domain::Work => &self.work,
+            Domain::PersonalArchive => &self.personal_archive,
+            Domain::WorkArchive => &self.work_archive,
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        for (i, domain) in Domain::ALL.into_iter().enumerate() {
+            let alias = self.get(domain);
+            if alias.is_empty() || !alias.bytes().all(|c| c.is_ascii_alphabetic()) {
+                return Err(format!(
+                    "Domain alias for {} must contain only letters: {alias:?}",
+                    domain.name()
+                ));
+            }
+            for other in Domain::ALL.into_iter().filter(|&other| other != domain) {
+                if alias.eq_ignore_ascii_case(other.name()) {
+                    return Err(format!(
+                        "Domain alias {alias:?} for {} is the full name of {}",
+                        domain.name(),
+                        other.name()
+                    ));
+                }
+            }
+            for other in Domain::ALL.into_iter().skip(i + 1) {
+                if alias.eq_ignore_ascii_case(self.get(other)) {
+                    return Err(format!(
+                        "Domains {} and {} share the alias {alias:?}",
+                        domain.name(),
+                        other.name()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -143,6 +220,7 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.domains.validate()?;
         if self.scan_all_drives && self.scan_root.is_some() {
             return Err("scan_all_drives and scan_root cannot be combined".into());
         }
@@ -292,6 +370,7 @@ pub fn migrate(home: &Path) -> Result<String, String> {
                 scan_root: settings.scan_root,
                 scan_all_drives: settings.scan_all_drives,
                 excluded: settings.excluded,
+                domains: DomainAliases::default(),
                 sections: vec![],
             }
         }
@@ -300,6 +379,7 @@ pub fn migrate(home: &Path) -> Result<String, String> {
             scan_root: None,
             scan_all_drives: false,
             excluded: vec![],
+            domains: DomainAliases::default(),
             sections: vec![],
         },
         Err(e) => return Err(format!("{}: {e}", path.display())),
@@ -352,6 +432,58 @@ mod tests {
         let legacy_item = text.replace(", is_starred=", ", is_favourite=");
         assert!(Config::parse(&legacy_root).is_err());
         assert!(Config::parse(&legacy_item).is_err());
+    }
+
+    #[test]
+    fn domain_aliases_default_override_and_round_trip() {
+        let defaults = Config::parse("version=6").unwrap().domains;
+        assert_eq!(
+            Domain::ALL.map(|domain| defaults.get(domain).to_owned()),
+            ["p", "w", "pa", "wa"]
+        );
+        // A partial table keeps the defaults for omitted domains.
+        let config = Config::parse("version=6\n[domains]\nwork='job'\n").unwrap();
+        assert_eq!(config.domains.get(Domain::Work), "job");
+        assert_eq!(config.domains.get(Domain::Personal), "p");
+        let canonical = toml::to_string(&config).unwrap();
+        assert!(canonical.contains("work = \"job\""), "{canonical}");
+        assert_eq!(Config::parse(&canonical).unwrap().domains, config.domains);
+        // Default aliases are not written back.
+        let plain = toml::to_string(&Config::parse("version=6").unwrap()).unwrap();
+        assert!(!plain.contains("domains"), "{plain}");
+    }
+
+    #[test]
+    fn domain_aliases_must_be_letters_and_unique() {
+        for (table, reason) in [
+            ("work=''", "only letters"),
+            ("work='w2'", "only letters"),
+            ("work='w/x'", "only letters"),
+            ("work='w x'", "only letters"),
+            ("work='P'", "Domains personal and work share the alias"),
+            ("work='personal'", "is the full name of personal"),
+            (
+                "personal-archive='wa'",
+                "personal-archive and work-archive share",
+            ),
+            ("archive='a'", "unknown field"),
+        ] {
+            let error = Config::parse(&format!("version=6\n[domains]\n{table}\n")).unwrap_err();
+            assert!(error.contains(reason), "{table}: {error}");
+        }
+        // A domain may use its own full name as its alias.
+        Config::parse("version=6\n[domains]\nwork='WORK'\n").unwrap();
+    }
+
+    #[test]
+    fn example_config_declares_the_default_aliases() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(create_example(home.path()).unwrap());
+        let text = fs::read_to_string(home.path().join("config.toml")).unwrap();
+        let config = Config::parse(&text).unwrap();
+        assert!(text.contains("[domains]") && text.contains("work = \"w\""));
+        assert_eq!(config.domains, DomainAliases::default());
+        assert!(config.sections.is_empty());
     }
 
     #[test]
