@@ -173,6 +173,7 @@ scoped navigation, directory changes and history in PowerShell 5.1 and 7.
 ## Docs map
 
 - Keep the repo root minimal. Prefer putting project docs under `docs/` rather than adding many root markdown files.
+- `LICENSE` — MIT license.
 - `AGENTS.md` — agent router.
 - `CHANGELOG.md` — release progress (if this project releases).
 - `BUSINESS.md` and `business/` — product purpose and navigation rules.
@@ -190,3 +191,7 @@ See `Makefile`.
 
 See [usage logging](docs/usage-logging.md) for product events, privacy, paths,
 rotation and interpretation limits.
+
+## License
+
+Hop is released under the [MIT License](LICENSE).

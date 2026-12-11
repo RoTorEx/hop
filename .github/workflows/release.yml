@@ -108,14 +108,15 @@ jobs:
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -LiteralPath "target/${{ matrix.target }}/release/hop.exe" -DestinationPath "${{ matrix.archive }}"
+        run: Compress-Archive -LiteralPath "target/${{ matrix.target }}/release/hop.exe", LICENSE -DestinationPath "${{ matrix.archive }}"
 
       - name: Package Unix
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/hop" dist/hop
-          tar -C dist -czf "${{ matrix.archive }}" hop
+          cp LICENSE dist/LICENSE
+          tar -C dist -czf "${{ matrix.archive }}" hop LICENSE
 
       - name: Run the packaged Linux binary
         if: runner.os == 'Linux'
@@ -124,6 +125,7 @@ jobs:
           extracted=$(mktemp -d)
           trap 'rm -rf "$extracted"' EXIT
           tar -xzf "${{ matrix.archive }}" -C "$extracted"
+          grep -Fq 'MIT License' "$extracted/LICENSE"
           export HOP_HOME="$extracted/.hop"
           mkdir -p "$extracted/work/fixture/.git"
           runner=()

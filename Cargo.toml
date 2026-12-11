@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Tiny interactive project navigator for shells on local machines, VMs, and VPS hosts."
 repository = "https://github.com/RoTorEx/hop"
+license = "MIT"
 publish = false
 
 [profile.release]
