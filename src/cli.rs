@@ -41,6 +41,8 @@ pub struct Cli {
     #[arg(long, hide = true, requires = "record_jump")]
     pub record_from: Option<PathBuf>,
     #[arg(long, hide = true, group = "operation", conflicts_with = "target")]
+    pub refresh_update_check: bool,
+    #[arg(long, hide = true, group = "operation", conflicts_with = "target")]
     pub record_jump_failed: bool,
     /// Disable terminal colors
     #[arg(long, global = true)]
@@ -98,7 +100,10 @@ impl Cli {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let operation = self.shell_init || self.record_jump_failed || self.record_jump.is_some();
+        let operation = self.shell_init
+            || self.record_jump_failed
+            || self.record_jump.is_some()
+            || self.refresh_update_check;
         if self.command.is_some() && (operation || self.target.is_some() || self.copy_path) {
             return Err("A subcommand cannot be combined with a jump or another operation".into());
         }

@@ -32,4 +32,4 @@ Each destination belongs to one section. Registered ancestors and descendants mu
 
 An explicit `HOP_HOME` selects state first. An installed binary otherwise uses its standalone or marked installation directory. Development binaries default to `~/.hop`. Installing with `--dir` lets the user keep a self-contained copy anywhere, including in a personal toolbelt.
 
-The registry, jump history and bounded usage events stay local. The installer and the explicit Unix update command download distribution files. See [navigation and ranking](business/navigation.md), [architecture](docs/architecture/overview.md) and [usage logging](docs/usage-logging.md).
+The registry, jump history and bounded usage events stay local. The installer and the explicit Unix update command download distribution files. On Unix, a human run in a terminal checks the update source for a newer stable tag at most once a day in the background and shows a one-line notice. `HOP_NO_UPDATE_CHECK=1` turns the check off. See [navigation and ranking](business/navigation.md), [architecture](docs/architecture/overview.md) and [usage logging](docs/usage-logging.md).

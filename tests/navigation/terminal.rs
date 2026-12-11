@@ -324,3 +324,90 @@ fn uninitialized_shell_gets_a_runnable_activation_for_the_running_binary() {
         .unwrap();
     assert_eq!(Path::new(&stdout(jump)), work);
 }
+
+#[test]
+fn a_cached_newer_release_is_announced_once_per_human_run() {
+    let w = Workspace::new();
+    work_fixture(&w);
+    let home = w.0.join(".hop");
+    let cache = home.join("update-check.toml");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let fresh = format!("checked = {now}\nlatest = \"v99.0.0\"\n");
+    fs::write(&cache, &fresh).unwrap();
+    let current = concat!("v", env!("CARGO_PKG_VERSION"));
+    let notice = format!("Hop v99.0.0 is available (installed {current}). Run hop update.");
+    let run = |program: &Path, args: &[&str], disable: bool| {
+        let mut command = terminal_command(&w, program);
+        command
+            .env_remove("HOP_NO_UPDATE_CHECK")
+            .env("NO_COLOR", "1")
+            .args(args);
+        if disable {
+            command.env("HOP_NO_UPDATE_CHECK", "1");
+        }
+        let (status, output) = Terminal::start(command).finish();
+        (status, output)
+    };
+    let binary = Path::new(env!("CARGO_BIN_EXE_hop"));
+
+    // The notice is the first line, followed by an empty line and the usual output.
+    let (status, output) = run(binary, &["list", "w"], false);
+    assert!(status.success(), "{output:?}");
+    let mut lines = output.lines();
+    assert_eq!(lines.next(), Some(&*format!("  ↑ {notice}")), "{output:?}");
+    assert_eq!(lines.next(), Some(""), "{output:?}");
+    assert!(output.contains("Projects (work)"), "{output:?}");
+    assert_eq!(output.matches("is available").count(), 1, "{output:?}");
+    // A fresh cache starts no refresh.
+    assert_eq!(fs::read_to_string(&cache).unwrap(), fresh);
+
+    // Machine output, opt-out, piped stderr and an older cached release stay quiet.
+    for (args, disable) in [
+        (&["path", "alpha"][..], false),
+        (&["list", "--json"], false),
+        (&["list", "w"], true),
+    ] {
+        let (status, output) = run(binary, args, disable);
+        assert!(status.success(), "{args:?}: {output:?}");
+        assert!(!output.contains("is available"), "{args:?}: {output:?}");
+    }
+    let mut piped = w.command(binary);
+    piped.env_remove("HOP_NO_UPDATE_CHECK").args(["list", "w"]);
+    let piped = ok(piped.output().unwrap());
+    assert!(!String::from_utf8_lossy(&piped.stderr).contains("is available"));
+    fs::write(&cache, format!("checked = {now}\nlatest = \"v0.0.1\"\n")).unwrap();
+    let (_, output) = run(binary, &["list", "w"], false);
+    assert!(!output.contains("is available"), "{output:?}");
+
+    // A Homebrew binary points to brew.
+    fs::write(&cache, &fresh).unwrap();
+    let cellar = w.0.join("brew/Cellar/hop/1.0.0/bin");
+    fs::create_dir_all(&cellar).unwrap();
+    install_test_binary(&cellar.join("hop"));
+    let (_, output) = run(&cellar.join("hop"), &["list", "w"], false);
+    assert!(output.contains("Run brew upgrade hop."), "{output:?}");
+
+    // A stale cache is claimed at once and refreshed in the background.
+    // Without curl or wget on PATH the refresh fails and keeps the cached answer.
+    fs::write(&cache, "checked = 1\nlatest = \"v99.0.0\"\n").unwrap();
+    let mut command = terminal_command(&w, binary);
+    command
+        .env_remove("HOP_NO_UPDATE_CHECK")
+        .env("NO_COLOR", "1")
+        .env("PATH", w.0.join("no-tools"))
+        .args(["list", "w"]);
+    let (status, output) = Terminal::start(command).finish();
+    assert!(status.success() && output.contains(&notice), "{output:?}");
+    let claimed = fs::read_to_string(&cache).unwrap();
+    let checked: u64 = claimed
+        .lines()
+        .find_map(|line| line.strip_prefix("checked = "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(checked >= now, "{claimed}");
+    assert!(claimed.contains("latest = \"v99.0.0\""), "{claimed}");
+}

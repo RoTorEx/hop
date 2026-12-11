@@ -7,7 +7,7 @@ use crate::config::{self, Config};
 use crate::history;
 use crate::home::Home;
 use crate::registry::{self, Domain, Entry, Registry};
-use crate::{scan, shell, ui, update, usage};
+use crate::{notice, scan, shell, ui, update, usage};
 use serde_json::json;
 
 const NO_FAVOURITES: &str =
@@ -31,6 +31,13 @@ pub fn run(args: Cli) -> Result<u8, String> {
         return Ok(0);
     }
     let home = Home::current(args.record_from.as_deref())?;
+    if args.refresh_update_check {
+        notice::refresh(&home.directory);
+        return Ok(0);
+    }
+    if shows_update_notice(&args) {
+        notice::show(&home.directory, !args.no_color && ui::color_enabled());
+    }
     if args.verbose {
         eprintln!("Hop home: {}", home.directory.display());
     }
@@ -107,6 +114,17 @@ pub fn run(args: Cli) -> Result<u8, String> {
         }
     }
     Ok(0)
+}
+
+/// People see the notice; scripts, agents and internal calls do not.
+fn shows_update_notice(args: &Cli) -> bool {
+    let machine = args.record_jump.is_some()
+        || args.record_jump_failed
+        || matches!(
+            args.command,
+            Some(Action::Path { .. } | Action::Update | Action::List { json: true, .. })
+        );
+    !machine && io::stderr().is_terminal()
 }
 
 fn show_domains(registry: &Registry, color: bool) -> Result<(), String> {

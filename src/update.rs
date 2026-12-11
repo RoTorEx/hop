@@ -21,7 +21,7 @@ pub fn run(home: &Home) -> Result<(), String> {
 }
 
 /// Homebrew keeps every installed version under a `Cellar` directory.
-fn homebrew_managed(binary: &std::path::Path) -> bool {
+pub(crate) fn homebrew_managed(binary: &std::path::Path) -> bool {
     binary
         .ancestors()
         .any(|dir| dir.file_name().is_some_and(|name| name == "Cellar"))
@@ -40,7 +40,7 @@ fn asset(os: &str, arch: &str) -> Option<&'static str> {
 }
 
 #[cfg(unix)]
-mod unix {
+pub(crate) mod unix {
     use super::*;
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
@@ -134,25 +134,21 @@ mod unix {
         Ok(Some(value.to_owned()))
     }
 
-    fn download(
-        repo: &str,
-        name: &str,
-        dest: &Path,
-        token: Option<&str>,
-    ) -> Result<String, String> {
-        #[derive(serde::Deserialize)]
-        struct Release {
-            tag_name: String,
-            prerelease: bool,
-            assets: Vec<Asset>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Asset {
-            id: u64,
-            name: String,
-            digest: Option<String>,
-        }
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        prerelease: bool,
+        assets: Vec<Asset>,
+    }
 
+    #[derive(serde::Deserialize)]
+    struct Asset {
+        id: u64,
+        name: String,
+        digest: Option<String>,
+    }
+
+    fn latest_release(repo: &str, token: Option<&str>) -> Result<Release, String> {
         let metadata = NamedTempFile::new().map_err(|e| e.to_string())?;
         let url = format!("https://api.github.com/repos/{repo}/releases/latest");
         match token {
@@ -166,6 +162,22 @@ mod unix {
         if release.prerelease || !stable_tag(&release.tag_name) {
             return Err("GitHub did not return a stable release tag".into());
         }
+        Ok(release)
+    }
+
+    /// The latest stable tag from the same source and credentials as `hop update`.
+    pub(crate) fn latest_tag(home: &Path) -> Result<String, String> {
+        let token = token(&home.join("gh-token")).map_err(|e| e.to_string())?;
+        Ok(latest_release(&repository(home)?, token.as_deref())?.tag_name)
+    }
+
+    fn download(
+        repo: &str,
+        name: &str,
+        dest: &Path,
+        token: Option<&str>,
+    ) -> Result<String, String> {
+        let release = latest_release(repo, token)?;
         let asset = release
             .assets
             .iter()

@@ -111,6 +111,8 @@ sh scripts/install.sh --repo RoTorEx/hop --ref main
 
 `hop update` selects the latest stable GitHub tag, verifies the published SHA-256 for its platform archive and checks the candidate version before replacing the installed binary and startup file. An explicit installer `--repo owner/name` or `HOP_REPO` also selects the update source for that installation. For a private repository the installer accepts `GH_INSTALLER_TOKEN` and stores it in the chosen home as `gh-token` with mode 0600. [GitHub Releases](https://github.com/RoTorEx/hop/releases/latest)
 
+When a newer stable release exists, a human run in a terminal starts with one line such as `↑ Hop v0.9.2 is available (installed v0.9.1). Run hop update.` Under Homebrew it suggests `brew upgrade hop`. Hop asks the same release source as `hop update`, at most once a day, in a detached background process, so the command never waits for the network. The answer is cached in `update-check.toml` in the active home. Scripts, `hop path`, JSON lists and redirected stderr never show it. Set `HOP_NO_UPDATE_CHECK=1` to turn the check off.
+
 ### Homebrew
 
 On macOS and Linux, install the latest release from the personal tap:

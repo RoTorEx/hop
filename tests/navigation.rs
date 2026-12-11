@@ -46,6 +46,8 @@ impl Workspace {
             .env("USERPROFILE", &self.0)
             .env_remove("HOP_HOME")
             .env_remove("HOP_SHELL_BINARY")
+            // Tests never reach the release server; the notice test opts back in.
+            .env("HOP_NO_UPDATE_CHECK", "1")
             .env("NO_COLOR", "1");
         command
     }

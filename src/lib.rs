@@ -3,6 +3,7 @@ mod commands;
 pub mod config;
 pub mod history;
 pub mod home;
+mod notice;
 pub mod registry;
 mod scan;
 mod shell;

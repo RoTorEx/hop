@@ -107,6 +107,19 @@ pub fn render(
     writeln!(out)
 }
 
+pub(crate) fn update_notice(latest: &str, current: &str, command: &str, color: bool) -> String {
+    format!(
+        "  {} {} {}",
+        paint(color, YELLOW, "↑"),
+        paint(color, BOLD, format_args!("Hop {latest} is available")),
+        paint(
+            color,
+            DIM,
+            format_args!("(installed {current}). Run {command}.")
+        )
+    )
+}
+
 pub(crate) fn render_domains(
     out: &mut impl Write,
     registry: &Registry,
