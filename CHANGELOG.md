@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-11
+
 - Announce a newer release in one line at the top of a human run, with `hop update` or `brew upgrade hop`. Hop checks the release source at most once a day in a detached background process and caches the answer in `update-check.toml`. Scripts, `hop path`, JSON lists and redirected stderr stay quiet. `HOP_NO_UPDATE_CHECK=1` turns it off.
 - Install with Homebrew on macOS and Linux: `brew install RoTorEx/tap/hop`. `hop update` refuses to replace a Homebrew-managed binary and points to `brew upgrade hop`.
 
