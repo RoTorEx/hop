@@ -1167,6 +1167,35 @@ fn shell_integration_separates_machine_results_and_records_only_completed_jumps(
 
 #[cfg(unix)]
 #[test]
+fn update_refuses_a_homebrew_binary_without_touching_any_home() {
+    let w = Workspace::new();
+    let cellar = w.0.join("homebrew/Cellar/hop/0.9.1/bin");
+    fs::create_dir_all(&cellar).unwrap();
+    let binary = cellar.join("hop");
+    install_test_binary(&binary);
+    // A Homebrew link outside the Cellar resolves to the managed binary.
+    let link = w.0.join("homebrew/bin/hop");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&binary, &link).unwrap();
+    for program in [&binary, &link] {
+        let output = w
+            .command(program)
+            .arg("update")
+            .env("PATH", "/nonexistent")
+            .output()
+            .unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("Installed by Homebrew. Run brew upgrade hop."),
+            "{output:?}"
+        );
+    }
+    assert!(!w.0.join(".hop/bin").exists());
+}
+
+#[cfg(unix)]
+#[test]
 fn release_update_uses_the_matching_asset_and_keeps_a_working_install_on_failure() {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::PermissionsExt;

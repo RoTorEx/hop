@@ -2,7 +2,13 @@ use crate::home::Home;
 #[cfg(unix)]
 use std::path::Path;
 
+const HOMEBREW_MESSAGE: &str = "Installed by Homebrew. Run brew upgrade hop.";
+
 pub fn run(home: &Home) -> Result<(), String> {
+    let binary = std::env::current_exe().map_err(|e| format!("Cannot locate Hop: {e}"))?;
+    if homebrew_managed(&std::fs::canonicalize(&binary).unwrap_or(binary)) {
+        return Err(HOMEBREW_MESSAGE.into());
+    }
     #[cfg(unix)]
     {
         unix::update(&home.directory, &home.binary())
@@ -12,6 +18,13 @@ pub fn run(home: &Home) -> Result<(), String> {
         let _ = home;
         Err("On Windows, install the latest hop-windows-x86_64.zip after closing hop.exe.".into())
     }
+}
+
+/// Homebrew keeps every installed version under a `Cellar` directory.
+fn homebrew_managed(binary: &std::path::Path) -> bool {
+    binary
+        .ancestors()
+        .any(|dir| dir.file_name().is_some_and(|name| name == "Cellar"))
 }
 
 #[cfg(any(unix, test))]
@@ -355,6 +368,25 @@ mod unix {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn homebrew_cellar_binaries_are_detected() {
+        for path in [
+            "/opt/homebrew/Cellar/hop/0.9.1/bin/hop",
+            "/usr/local/Cellar/hop/0.9.1/bin/hop",
+            "/home/linuxbrew/.linuxbrew/Cellar/hop/0.9.1/bin/hop",
+        ] {
+            assert!(homebrew_managed(std::path::Path::new(path)), "{path}");
+        }
+        for path in [
+            "/Users/me/.hop/bin/hop",
+            "/Users/me/.toolbelt/hop/bin/hop",
+            "/opt/homebrew/bin/hop",
+            "/srv/Cellars/hop",
+        ] {
+            assert!(!homebrew_managed(std::path::Path::new(path)), "{path}");
+        }
+    }
+
     #[test]
     fn supported_archives() {
         for (os, cpu) in [

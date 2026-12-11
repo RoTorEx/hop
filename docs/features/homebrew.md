@@ -1,6 +1,6 @@
-# Proposal: install Hop with Homebrew
+# Install Hop with Homebrew
 
-Status: proposed, not accepted. Owner decision needed before any repository or token is created.
+Status: accepted on 2026-12-11. The existing public tap `RoTorEx/homebrew-tap` hosts the formula.
 
 ## Goal
 
@@ -16,10 +16,10 @@ The repository is public and every release already publishes `hop-macos-{x86_64,
 
 ## Scope
 
-1. Create the public repository `RoTorEx/homebrew-tap` with `Formula/hop.rb`. The formula selects the archive for the platform, verifies its SHA-256, installs `bin/hop`, and runs `hop --version` in its test block.
+1. Add `Formula/hop.rb` to the public repository `RoTorEx/homebrew-tap`. The formula selects the archive for the platform, verifies its SHA-256, installs `bin/hop`, and runs `hop --version` in its test block.
 2. Formula caveats tell the user to add `eval "$(hop --shell-init)"` to `~/.zshrc` or `~/.bashrc`. Homebrew does not edit shell profiles.
 3. `hop update` detects a binary under the Homebrew prefix (`brew --prefix` or a `Cellar` path) and stops with `Installed by Homebrew. Run brew upgrade hop.` Otherwise it would create a second copy in `~/.hop/bin`.
-4. The release workflow updates the formula's version and digests after the archives are published. This needs a fine-grained token with contents write access to the tap only, stored as a repository secret.
+4. A workflow in the tap regenerates the formula from the latest stable Hop release every six hours and on manual dispatch. It reads the public release API and commits with the tap's own `GITHUB_TOKEN`, so the Hop repository holds no cross-repository secret.
 5. README gains a Homebrew install section. The home stays `~/.hop`, because the Homebrew binary is outside a marked installation.
 
 ## Not covered
@@ -33,7 +33,6 @@ The repository is public and every release already publishes `hop-macos-{x86_64,
 - `brew upgrade hop` picks up the next release without manual formula edits.
 - `hop update` under Homebrew refuses with the message above and changes nothing.
 
-## Decisions needed
+## Release flow
 
-- Approve creating `RoTorEx/homebrew-tap` (public).
-- Approve the release workflow token and secret.
+Publishing a Hop release needs no tap step. Run the tap's `Update hop formula` workflow manually to publish the formula before the next scheduled run.

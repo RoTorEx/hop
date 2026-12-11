@@ -111,6 +111,18 @@ sh scripts/install.sh --repo RoTorEx/hop --ref main
 
 `hop update` selects the latest stable GitHub tag, verifies the published SHA-256 for its platform archive and checks the candidate version before replacing the installed binary and startup file. An explicit installer `--repo owner/name` or `HOP_REPO` also selects the update source for that installation. For a private repository the installer accepts `GH_INSTALLER_TOKEN` and stores it in the chosen home as `gh-token` with mode 0600. [GitHub Releases](https://github.com/RoTorEx/hop/releases/latest)
 
+### Homebrew
+
+On macOS and Linux, install the latest release from the personal tap:
+
+```bash
+brew install RoTorEx/tap/hop
+echo 'eval "$(hop --shell-init)"' >> ~/.zshrc   # or ~/.bashrc
+hop init
+```
+
+The Homebrew binary uses `~/.hop` for its configuration, history and logs. Upgrade it with `brew upgrade hop`. `hop update` refuses to replace a binary that Homebrew manages. The tap refreshes its formula from the latest stable release on a schedule.
+
 ### Windows
 
 Use the x86_64 ZIP with Windows PowerShell 5.1 or PowerShell 7. Choose one home and put the executable in its `bin` directory. For example, after downloading the matching ZIP to the current directory:

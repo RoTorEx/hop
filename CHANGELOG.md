@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+- Install with Homebrew on macOS and Linux: `brew install RoTorEx/tap/hop`. `hop update` refuses to replace a Homebrew-managed binary and points to `brew upgrade hop`.
+
 ## [0.9.0] - 2026-12-11
 
 - Name domains by letters instead of numbers: `p` (personal), `w` (work), `pa` (personal-archive) and `wa` (work-archive), or by their full names. Set your own aliases in the optional `[domains]` table of `config.toml`.
