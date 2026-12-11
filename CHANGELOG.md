@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-11
+
 - Release Hop under the MIT License. Release archives include the `LICENSE` file.
 
 ## [0.9.1] - 2026-12-11
