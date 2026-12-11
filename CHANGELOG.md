@@ -4,6 +4,8 @@ Tracks real product and release progress.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-11
+
 - Name domains by letters instead of numbers: `p` (personal), `w` (work), `pa` (personal-archive) and `wa` (work-archive), or by their full names. Set your own aliases in the optional `[domains]` table of `config.toml`.
 - Jump with the domain and code as separate words or with a slash: `hop w a1`, `hop w/a1` or `hop work a1`. Favourites show codes such as `w/A2`.
 - Remove the default domain and `--set-default-domain`. A code always needs its domain. `hop -f 1` ranks across all domains, `hop -f w 1` ranks within Work, and `hop list` without a domain shows every domain.
