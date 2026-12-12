@@ -220,3 +220,4 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
               --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
           fi
+
