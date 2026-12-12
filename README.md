@@ -1,6 +1,25 @@
 # Hop
 
-Hop opens a registered project in your current bash, zsh or PowerShell session. Pick a domain and group interactively, or jump by a domain and code such as `hop w a1` or `hop w/a1`. Names work across domains. The frequent view ranks destinations by completed jumps.
+Hop lets developers jump to a Git project by name or short code in Bash, Zsh
+and PowerShell. A single local registry serves both your shell and scripts.
+Use `hop api` to change directory or `hop path api` to print the registered path.
+
+## Try it on macOS or Linux
+
+For a fresh install with Git and stable Rust (including Cargo), build Hop and
+scan its own checkout. This leaves your shell profile unchanged.
+
+```bash
+git clone https://github.com/RoTorEx/hop.git
+cd hop
+./scripts/install.sh --source "$PWD" --dir "$HOME/.hop" --no-profile
+"$HOME/.hop/bin/hop" scan --root "$PWD"
+```
+
+Look for the checkout under `Candidate` on stderr. Scanning leaves the registry
+unchanged. [Register your projects](#registry) and [enable shell navigation](#install)
+to jump between them. See [Homebrew](#homebrew) or [Windows](#windows) for other
+install options.
 
 ## Install
 
